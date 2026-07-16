@@ -241,8 +241,8 @@ export default function CameraImageCanvas({
   const offsetRef             = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
 
   // パン・ズーム状態
-  const [view, setView]           = useState({ zoom: 1, pan: { x: 0, y: 0 } })
-  const [isDragging, setIsDragging] = useState(false)
+  const [view, setView]         = useState({ zoom: 1, pan: { x: 0, y: 0 } })
+  const [cursor, setCursor]     = useState<string>('grab')
   const dragRef  = useRef<{ startX: number; startY: number; startPan: { x: number; y: number } } | null>(null)
   const movedRef = useRef(false)  // ドラッグが5pxを超えたらtrue（クリック選択の抑止用）
 
@@ -417,19 +417,40 @@ export default function CameraImageCanvas({
     return () => el.removeEventListener('wheel', onWheel)
   }, [isError])
 
+  // クリック/hover 共用の BBox ヒットテスト（画面座標 → 表示空間座標に変換して矩形判定）
+  const hitTestBBoxAt = (clientX: number, clientY: number): string | null => {
+    const container = containerRef.current
+    if (!container) return null
+    const rect = container.getBoundingClientRect()
+    const x = clientX - rect.left - offsetRef.current.x
+    const y = clientY - rect.top  - offsetRef.current.y
+    for (const bbox of bboxRectsRef.current) {
+      if (x >= bbox.minX && x <= bbox.maxX && y >= bbox.minY && y <= bbox.maxY) {
+        return bbox.token
+      }
+    }
+    return null
+  }
+
   // ドラッグパン
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault()
     dragRef.current  = { startX: e.clientX, startY: e.clientY, startPan: view.pan }
     movedRef.current = false
-    setIsDragging(true)
+    setCursor('grabbing')
   }
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const drag = dragRef.current
-    const el   = containerRef.current
-    const bmp  = bitmapRef.current
-    if (!drag || !el || !bmp) return
+    if (!drag) {
+      // 非ドラッグ時: BBox 上なら pointer、それ以外は grab（PointCloudCanvas と同じ挙動）
+      const hit = hitTestBBoxAt(e.clientX, e.clientY)
+      setCursor(hit && onBBoxClick ? 'pointer' : 'grab')
+      return
+    }
+    const el  = containerRef.current
+    const bmp = bitmapRef.current
+    if (!el || !bmp) return
     const dx = e.clientX - drag.startX
     const dy = e.clientY - drag.startY
     if (!movedRef.current && Math.hypot(dx, dy) <= 5) return
@@ -444,7 +465,7 @@ export default function CameraImageCanvas({
 
   const handleMouseUp = () => {
     dragRef.current = null
-    setIsDragging(false)
+    setCursor('grab')
   }
 
   const handleDoubleClick = () => {
@@ -457,19 +478,18 @@ export default function CameraImageCanvas({
       movedRef.current = false
       return
     }
+    // BBox クリック判定（優先）
+    if (onBBoxClick) {
+      const token = hitTestBBoxAt(e.clientX, e.clientY)
+      if (token) {
+        onBBoxClick(token)
+        return
+      }
+    }
+
     const rect = containerRef.current!.getBoundingClientRect()
     const x = e.clientX - rect.left - offsetRef.current.x
     const y = e.clientY - rect.top  - offsetRef.current.y
-
-    // BBox クリック判定（優先）
-    if (onBBoxClick) {
-      for (const bbox of bboxRectsRef.current) {
-        if (x >= bbox.minX && x <= bbox.maxX && y >= bbox.minY && y <= bbox.maxY) {
-          onBBoxClick(bbox.token)
-          return
-        }
-      }
-    }
 
     // Map フィーチャークリック判定（上位レイヤーを優先するため逆順走査）
     if (onFeatureClick) {
@@ -498,11 +518,7 @@ export default function CameraImageCanvas({
     <div
       ref={containerRef}
       className={className}
-      style={{
-        position: 'relative',
-        overflow: 'hidden',
-        cursor: view.zoom > 1 ? (isDragging ? 'grabbing' : 'grab') : undefined,
-      }}
+      style={{ position: 'relative', overflow: 'hidden', cursor }}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
       onMouseDown={handleMouseDown}

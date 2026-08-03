@@ -197,6 +197,60 @@ export function egoPoseToPixel(
 }
 
 /**
+ * ego pose（グローバルメートル座標）→ 表示ピクセル座標の変換関数。
+ * basemap の有無で変換方法が変わるため、描画側は具体的な式ではなくこの型を受け取る。
+ */
+export type MapProjection = (
+  translation: number[],
+  displaySize: [number, number],
+) => [number, number]
+
+/**
+ * 表示に使う投影を作る。
+ *
+ * - basemap がある場合（location のマップメタが既知）: egoPoseToPixel（従来どおり）
+ * - basemap が無い場合（マップ未紐付け / 未知の location）:
+ *   与えられた ego pose 群の範囲をパディング付きで表示領域にフィットさせる
+ *
+ * @param location     マップロケーション名。null / 未知ならフィット投影になる
+ * @param fitPoints    フィット投影の基準にする座標群（[x, y, z][]）
+ * @param paddingPx    フィット時の余白（px）
+ */
+export function makeMapProjection(
+  location:  string | null,
+  fitPoints: number[][],
+  paddingPx: number = 24,
+): MapProjection {
+  const meta = location ? NUSCENES_MAP_META[location] : undefined
+  if (meta && location) {
+    return (translation, displaySize) => egoPoseToPixel(translation, location, displaySize)
+  }
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  for (const p of fitPoints) {
+    if (p[0] < minX) minX = p[0]
+    if (p[0] > maxX) maxX = p[0]
+    if (p[1] < minY) minY = p[1]
+    if (p[1] > maxY) maxY = p[1]
+  }
+  if (!isFinite(minX)) { minX = 0; maxX = 1; minY = 0; maxY = 1 }
+  const rangeX = (maxX - minX) || 1
+  const rangeY = (maxY - minY) || 1
+
+  return (translation, [dispW, dispH]) => {
+    const pad   = Math.min(paddingPx, dispW / 4, dispH / 4)
+    const scale = Math.min((dispW - pad * 2) / rangeX, (dispH - pad * 2) / rangeY)
+    const offX  = (dispW - rangeX * scale) / 2
+    const offY  = (dispH - rangeY * scale) / 2
+    return [
+      offX + (translation[0] - minX) * scale,
+      // NuScenes のマップ座標系は左下原点（ENU）のため Y 軸を反転する
+      dispH - offY - (translation[1] - minY) * scale,
+    ]
+  }
+}
+
+/**
  * グローバルメートル座標 → マップ元画像ピクセル座標
  * devkit の MapMask.to_pixel_coords() と同じ変換
  *   px =  x / resolution

@@ -26,6 +26,8 @@ from app.models.sensor import CalibratedSensor, EgoPose, SampleData, Sensor
 # 実データと衝突しないテスト専用の UUID（dataset_id / map_set_id は UUID 文字列）
 _TEST_DATASET_ID = "00000000-0000-4000-8000-0000000000ff"
 _TEST_MAP_SET_ID = "00000000-0000-4000-8000-0000000000fe"
+# マップ未紐付け（map_set_id が NULL）のデータセット
+_NOMAP_DATASET_ID = "00000000-0000-4000-8000-0000000000fc"
 
 # POST /scenes/import に渡す token は source 空間。DB 上の sensors.token は
 # 名前空間化後の値になるため、fixture でも同じ変換規則で作る。
@@ -165,6 +167,21 @@ async def dataset(db_session: AsyncSession) -> dict[str, str]:
     db_session.add(ds)
     await db_session.flush()
     return {"dataset_id": ds.id, "map_set_id": map_set.id}
+
+
+@pytest.fixture
+async def dataset_without_map_set(db_session: AsyncSession) -> str:
+    """map_set 未紐付けの Dataset（map_set_id が NULL）。ID を返す。"""
+    ds = Dataset(
+        id=_NOMAP_DATASET_ID,
+        name="test-dataset-nomap",
+        dataset_type="nuscenes",
+        version="v1.0-test",
+        map_set_id=None,
+    )
+    db_session.add(ds)
+    await db_session.flush()
+    return ds.id
 
 
 @pytest.fixture

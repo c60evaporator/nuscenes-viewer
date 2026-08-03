@@ -64,6 +64,11 @@ def _load(data_root: str, version: str, filename: str) -> list[dict]:
         return json.load(io.BytesIO(data))
 
 
+def read_log_locations(data_root: str, version: str) -> set[str]:
+    """log.json に現れる location の集合を返す（インポート前の事前検証用）."""
+    return {r["location"] for r in _load(data_root, version, "log.json") if r.get("location")}
+
+
 _ASYNCPG_MAX_PARAMS = 32767
 
 

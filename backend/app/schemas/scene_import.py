@@ -22,3 +22,5 @@ class SceneImportResult(BaseModel):
     imported_counts:   dict[str, int]   # {"scenes": 12, "samples": 480, ...}
     added_scene_names: list[str]        # ["scene-0646", ...] モーダルのサマリ表示用
     errors:            list[ImportErrorItem] = []
+    # 投入は成功したがユーザーに知らせるべき事項（例: マップ未紐付けによる検証スキップ）
+    warnings:          list[str] = []

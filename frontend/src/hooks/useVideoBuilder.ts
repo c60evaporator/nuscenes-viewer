@@ -12,6 +12,7 @@ import { sceneSensorDataQueryOptions } from '@/api/scenes'
 import { videoSensorImageQueryOptions, pointCloudQueryOptions } from '@/api/sensorData'
 import { sampleAnnotationsQueryOptions } from '@/api/samples'
 import { basemapQueryOptions } from '@/api/maps'
+import { useViewerStore } from '@/store/viewerStore'
 import {
   computeVideoLayout,
   drawVideoFrame,
@@ -68,6 +69,7 @@ async function runPool(
 
 export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) {
   const queryClient = useQueryClient()
+  const datasetId   = useViewerStore((s) => s.currentDatasetId)
   const [state, setState] = useState<VideoBuildState>(INITIAL_STATE)
   const cancelledRef = useRef(false)
   const encoderRef   = useRef<ReturnType<typeof createMediaRecorderEncoder> | null>(null)
@@ -145,8 +147,10 @@ export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) 
         channels.includes('EGO_POSE') ||
         dataChannels.some((c) => c === 'LIDAR_TOP' || c.startsWith('RADAR_'))
       let basemap: ImageBitmap | null = null
-      if (needsBasemap && location) {
-        basemap = await queryClient.fetchQuery(basemapQueryOptions(location)).catch(() => null)
+      if (needsBasemap && location && datasetId) {
+        basemap = await queryClient
+          .fetchQuery(basemapQueryOptions(datasetId, location))
+          .catch(() => null)
       }
       if (cancelledRef.current) return
 
@@ -327,7 +331,7 @@ export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) 
     } finally {
       runningRef.current = false
     }
-  }, [queryClient, canvasRef, releaseResources])
+  }, [queryClient, canvasRef, releaseResources, datasetId])
 
   return { state, start, cancel, reset }
 }

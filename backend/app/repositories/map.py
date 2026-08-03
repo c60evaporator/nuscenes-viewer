@@ -44,30 +44,50 @@ class MapRepository:
     # ── MapMeta ───────────────────────────────────────────────────────────────
 
     async def get_all_maps(
-        self, limit: int, offset: int
+        self, map_set_id: str, limit: int, offset: int
     ) -> tuple[int, list[MapMeta]]:
+        """指定 map_set のマップ一覧（他 map_set のマップは返さない）。"""
         total = (await self.db.execute(
             select(func.count()).select_from(MapMeta)
+            .where(MapMeta.map_set_id == map_set_id)
         )).scalar_one()
         result = await self.db.execute(
-            select(MapMeta).order_by(MapMeta.location).limit(limit).offset(offset)
+            select(MapMeta)
+            .where(MapMeta.map_set_id == map_set_id)
+            .order_by(MapMeta.location).limit(limit).offset(offset)
         )
         return total, list(result.scalars().all())
 
-    async def get_map_by_token(self, token: str) -> MapMeta | None:
+    async def get_map_by_token(self, map_set_id: str, token: str) -> MapMeta | None:
         result = await self.db.execute(
-            select(MapMeta).where(MapMeta.token == token)
+            select(MapMeta).where(
+                MapMeta.token == token,
+                MapMeta.map_set_id == map_set_id,
+            )
         )
         return result.scalar_one_or_none()
+
+    async def has_location(self, map_set_id: str, location: str) -> bool:
+        """指定 map_set にその location の map_meta があるか."""
+        result = await self.db.execute(
+            select(MapMeta.token).where(
+                MapMeta.map_set_id == map_set_id,
+                MapMeta.location == location,
+            ).limit(1)
+        )
+        return result.scalar_one_or_none() is not None
 
     # ── Layer Features ────────────────────────────────────────────────────────
 
     async def get_layer_features(
-        self, location: str, layer: MapLayer
+        self, map_set_id: str, location: str, layer: MapLayer
     ) -> list[Any]:
-        """指定ロケーションの特定レイヤーの全フィーチャーを返す。"""
+        """指定 map_set・ロケーションの特定レイヤーの全フィーチャーを返す。"""
         model = _LAYER_MODEL[layer]
-        query = select(model).where(model.location == location)
+        query = select(model).where(
+            model.location == location,
+            model.map_set_id == map_set_id,
+        )
         if layer == MapLayer.traffic_light:
             query = query.options(selectinload(TrafficLight.line))
         result = await self.db.execute(query)

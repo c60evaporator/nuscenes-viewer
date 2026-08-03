@@ -4,9 +4,9 @@ import DeckGL from '@deck.gl/react'
 import { MapView } from '@deck.gl/core'
 import type { MapViewState } from '@deck.gl/core'
 import { BitmapLayer, GeoJsonLayer, ScatterplotLayer } from '@deck.gl/layers'
-import { apiFetch } from '@/api/client'
-import { useBasemap } from '@/api/maps'
+import { useBasemap, mapGeoJSONQueryOptions } from '@/api/maps'
 import { useMapLayerStore, ALL_MAP_LAYERS } from '@/store/mapLayerStore'
+import { useViewerStore } from '@/store/viewerStore'
 import { createGeoJsonLayer } from '@/layers/MapAnnotationLayers'
 import { getBasemapBounds, localToWgs84 } from '@/lib/coordinateUtils'
 import MapLegend from './MapLegend'
@@ -55,6 +55,7 @@ function computeBounds(
 export default function MapViewer({ mapToken, location, onFeatureClick, selectedFeature, egoPoses, currentSampleToken }: MapViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const enabledLayers = useMapLayerStore((s) => s.enabledLayers)
+  const datasetId     = useViewerStore((s) => s.currentDatasetId)
 
   // deck.gl 9.x requires { [viewId]: MapViewState } record format
   const [viewState, setViewState] = useState<Record<string, MapViewState>>({
@@ -67,10 +68,8 @@ export default function MapViewer({ mapToken, location, onFeatureClick, selected
   // 全 12 レイヤーを並列フェッチ（有効なもののみ実行）
   const results = useQueries({
     queries: ALL_MAP_LAYERS.map((layer) => ({
-      queryKey:  ['map-geojson', mapToken, layer] as const,
-      queryFn:   () => apiFetch<GeoJSONFeatureCollection>(`/maps/${mapToken}/geojson?layer=${layer}`),
-      enabled:   !!mapToken && enabledLayers.has(layer),
-      staleTime: 5 * 60 * 1000,
+      ...mapGeoJSONQueryOptions(datasetId ?? '', mapToken ?? '', layer),
+      enabled: !!mapToken && !!datasetId && enabledLayers.has(layer),
     })),
   })
 

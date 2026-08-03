@@ -85,3 +85,28 @@ describe('validateImportFolder', () => {
     expect(seen.length).toBe(EXPECTED_FILES.length)
   })
 })
+
+describe('validateImportFolder - skipLocationCheck', () => {
+  it('skipLocationCheck=true なら未知の location でも log.json は ✅', async () => {
+    const files = goodFiles().filter((f) => f.name !== 'log.json')
+    files.push(fakeFile('log.json', [{ token: 'lg-1', location: 'town01' }]))
+    const res = await validateImportFolder(files, { ...opts, skipLocationCheck: true })
+    expect(res.perFile.find((p) => p.name === 'log.json')?.ok).toBe(true)
+    expect(res.valid).toBe(true)
+  })
+
+  it('skipLocationCheck=false（既定）では未知の location を弾く', async () => {
+    const files = goodFiles().filter((f) => f.name !== 'log.json')
+    files.push(fakeFile('log.json', [{ token: 'lg-1', location: 'town01' }]))
+    const res = await validateImportFolder(files, opts)
+    expect(res.perFile.find((p) => p.name === 'log.json')?.ok).toBe(false)
+    expect(res.valid).toBe(false)
+  })
+
+  it('skipLocationCheck=true でも sensor_token の検証は行う', async () => {
+    const files = goodFiles().filter((f) => f.name !== 'calibrated_sensor.json')
+    files.push(fakeFile('calibrated_sensor.json', [{ token: 'cs-1', sensor_token: 'unknown' }]))
+    const res = await validateImportFolder(files, { ...opts, skipLocationCheck: true })
+    expect(res.perFile.find((p) => p.name === 'calibrated_sensor.json')?.ok).toBe(false)
+  })
+})

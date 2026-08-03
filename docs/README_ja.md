@@ -144,20 +144,57 @@ make migrate
 
 ### 6. nuScenesデータセットのインポート
 
-nuSceneデータセットのメタデータを実際にDBに読み込みます。例えばminiデータセットを使用する場合、以下コマンドを実行して本体とMap expansionのメタデータをインポートします
+nuSceneデータセットのメタデータを実際にDBに読み込みます。Mapアノテーションがある場合は本体の先にインポートし、Mapアノテーションがない場合は本体を単独でインポートします
+
+#### Mapアノテーションがある場合
+
+nuScenes map expansion形式のMapアノテーションがある場合、こちらを先にインポートしたのち、データセット本体をインポートします。
 
 ```bash
-# Import Mini dataset
-docker compose exec api python scripts/import_nuscenes.py --dataset-version v1.0-mini
+# Import map annotation (map expansion)
+docker compose exec api python scripts/import_nuscenes_map.py --map-set-name <map-annotation-name>
+# Import dataset
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-name <dataset-name> \
+  --dataset-version <version-folder-name> \
+  --map-set-name <map-annotation-name>
+```
+
+`-dataset-version`引数はメタデータ（`scene.json`等）の格納されているフォルダ名と一致する必要があります
+
+例：nuScenes公式のMiniデータセットのインポート
+
+```bash
 # Import Map expansion
-docker compose exec api python scripts/import_nuscenes_map.py
+docker compose exec api python scripts/import_nuscenes_map.py --map-set-name nuscenes-map-v1.3
+# Import Mini dataset
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-name nuscenes-mini \
+  --dataset-version v1.0-mini \
+  --map-set-name nuscenes-map-v1.3
 ```
 
-Trainvalデータセットを使用したい場合は、2つめのコマンドを以下のように変更してください（Trainvalデータセットはサイズが大きいため、数十分かかることもあります）。
+Trainvalデータセットを使用したい場合は、以下のように変更してください（Trainvalデータセットはサイズが大きいため、数十分かかることもあります）。
 
 ```bash
-docker compose exec api python scripts/import_nuscenes.py --dataset-version v1.0-trainval
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-name nuscenes-trainval \
+  --dataset-version v1.0-trainval \
+  --map-set-name nuscenes-map-v1.3
 ```
+
+#### Mapアノテーションがない場合
+
+Mapアノテーションがない場合は`--map-set-name`引数を指定せず、本体を単独でインポートします。
+
+```bash
+# Import dataset
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-name <dataset-name> \
+  --dataset-version <version-folder-name>
+```
+
+### 7. アプリを開く
 
 これでアプリのセットアップは完了です。ローカルでサーバーを立ち上げた場合、Chromeブラウザで`http://localhost:3000`アドレスを開くことでアプリにアクセスできます。
 
@@ -324,10 +361,46 @@ docker compose down -v
 make dev
 # Migration
 make migrate
-# Import Mini dataset (データセット名を適宜`v1.0-trainval`等に変えてください)
-docker compose exec api python scripts/import_nuscenes.py --dataset-version v1.0-mini
 # Import Map expansion
-docker compose exec api python scripts/import_nuscenes_map.py
+docker compose exec api python scripts/import_nuscenes_map.py --map-set-name nuscenes-map-v1.3
+# Import Mini dataset (データセット名を適宜`v1.0-trainval`等に変えてください)
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-name nuscenes-mini \
+  --dataset-version v1.0-mini \
+  --map-set-name nuscenes-map-v1.3--dataset-version v1.0-mini
+```
+
+#### Mapアノテーション単独のインポート
+
+Mapアノテーション（nuScenes map expansion形式）をデータセット本体なしで単独でインポートすることもできます
+
+```bash
+docker compose exec api python scripts/import_nuscenes_map.py --map-set-name <map-annotation-name>
+```
+
+#### 既存データセットとMapアノテーションの紐付け
+
+既存のデータセット本体とMapアノテーションを紐づける際には、`scripts/import_nuscenes_map.py`を使用します。
+
+```bash
+docker compose exec api python scripts/link_map_set.py \
+  --dataset-name <dataset-name> \
+  --map-set-name <map-annotation-name>
+```
+
+既にデータセット本体と紐づけられているMapアノテーションが存在する場合、`--force`オプションを指定することで強制的に新たなMapに紐付けを変更できます。
+
+```bash
+docker compose exec api python scripts/link_map_set.py \
+  --dataset-name <dataset-name> \
+  --map-set-name <map-annotation-name> \
+  --force
+```
+
+データセット本体とMapアノテーションの紐付けを解除するときは、`--detach`オプションを使用します。
+
+```bash
+python scripts/link_map_set.py --dataset-name <dataset-name> --detach
 ```
 
 ## ロードマップ

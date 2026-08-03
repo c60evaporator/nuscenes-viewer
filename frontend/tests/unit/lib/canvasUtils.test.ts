@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { drawEgoPoses, drawEgoPosesBackground, drawBBox2D, drawCameraBBoxes, sensorToBevPixel, bevPixelToSensor, hitTestEgoPoseGroups } from '@/lib/canvasUtils'
 import type { BevViewParams } from '@/lib/canvasUtils'
-import { egoPoseToPixel } from '@/lib/coordinateUtils'
+import { egoPoseToPixel, makeMapProjection } from '@/lib/coordinateUtils'
 import type { EgoPosePoint } from '@/types/sensor'
 import type { Annotation } from '@/types/annotation'
 
@@ -45,29 +45,30 @@ describe('drawEgoPoses', () => {
 
   const DISP: [number, number] = [1000, 1000]
   const LOC = 'singapore-onenorth'
+  const PROJ = makeMapProjection(LOC, [])
 
   it('does nothing when poses array is empty', () => {
-    drawEgoPoses(ctx, [], 0, DISP, LOC)
+    drawEgoPoses(ctx, [], 0, DISP, PROJ)
     expect(ctx.beginPath).not.toHaveBeenCalled()
   })
 
   it('calls save/restore for state isolation', () => {
     const poses = [makePose(0, 0), makePose(1, 1)]
-    drawEgoPoses(ctx, poses, -1, DISP, LOC)
+    drawEgoPoses(ctx, poses, -1, DISP, PROJ)
     expect(ctx.save).toHaveBeenCalledOnce()
     expect(ctx.restore).toHaveBeenCalledOnce()
   })
 
   it('draws arc for each pose point', () => {
     const poses = [makePose(0, 0), makePose(1, 0), makePose(2, 0)]
-    drawEgoPoses(ctx, poses, -1, DISP, LOC)
+    drawEgoPoses(ctx, poses, -1, DISP, PROJ)
     // One arc call per point
     expect(ctx.arc).toHaveBeenCalledTimes(3)
   })
 
   it('renders Start/End labels when showStartEnd=true (default)', () => {
     const poses = [makePose(0, 0), makePose(10, 10)]
-    drawEgoPoses(ctx, poses, -1, DISP, LOC)
+    drawEgoPoses(ctx, poses, -1, DISP, PROJ)
     expect(ctx.fillText).toHaveBeenCalledTimes(2)
     const calls = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls
     expect(calls[0][0]).toBe('Start')
@@ -76,13 +77,13 @@ describe('drawEgoPoses', () => {
 
   it('does not render Start/End labels when showStartEnd=false', () => {
     const poses = [makePose(0, 0), makePose(10, 10)]
-    drawEgoPoses(ctx, poses, -1, DISP, LOC, false)
+    drawEgoPoses(ctx, poses, -1, DISP, PROJ, false)
     expect(ctx.fillText).not.toHaveBeenCalled()
   })
 
   it('highlights the current index point with larger arc radius', () => {
     const poses = [makePose(0, 0), makePose(5, 5), makePose(10, 10)]
-    drawEgoPoses(ctx, poses, 1, DISP, LOC)
+    drawEgoPoses(ctx, poses, 1, DISP, PROJ)
     const arcCalls = (ctx.arc as ReturnType<typeof vi.fn>).mock.calls
     // currentIndex=1 should have a larger radius than the others
     const radii = arcCalls.map((c) => c[2])
@@ -94,7 +95,7 @@ describe('drawEgoPoses', () => {
     // displaySize 幅3000px → sizeScale = 1 で radiusPx がそのまま半径になる
     const disp3000: [number, number] = [3000, 3000]
     const poses = [makePose(0, 0), makePose(5, 5), makePose(10, 10), makePose(15, 15)]
-    drawEgoPoses(ctx, poses, 1, disp3000, LOC, false, 12)
+    drawEgoPoses(ctx, poses, 1, disp3000, PROJ, false, 12)
     const radii = (ctx.arc as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[2])
     expect(radii[0]).toBe(18)  // Start（1.5倍）
     expect(radii[1]).toBe(24)  // currentIndex=1（2倍）
@@ -110,9 +111,10 @@ describe('drawEgoPosesBackground', () => {
 
   const DISP: [number, number] = [3000, 3000]  // sizeScale = 1
   const LOC = 'singapore-onenorth'
+  const PROJ = makeMapProjection(LOC, [])
 
   it('does nothing when groups are empty', () => {
-    drawEgoPosesBackground(ctx, [], DISP, LOC)
+    drawEgoPosesBackground(ctx, [], DISP, PROJ)
     expect(ctx.beginPath).not.toHaveBeenCalled()
   })
 
@@ -121,18 +123,18 @@ describe('drawEgoPosesBackground', () => {
       [makePose(0, 0), makePose(5, 5)],
       [makePose(10, 10)],
     ]
-    drawEgoPosesBackground(ctx, groups, DISP, LOC)
+    drawEgoPosesBackground(ctx, groups, DISP, PROJ)
     expect(ctx.arc).toHaveBeenCalledTimes(3)
   })
 
   it('dotRadiusPx が点の半径に反映される', () => {
-    drawEgoPosesBackground(ctx, [[makePose(0, 0)]], DISP, LOC, 5)
+    drawEgoPosesBackground(ctx, [[makePose(0, 0)]], DISP, PROJ, 5)
     const arcCalls = (ctx.arc as ReturnType<typeof vi.fn>).mock.calls
     expect(arcCalls[0][2]).toBe(5)
   })
 
   it('点の色は濃い青 rgba(100, 160, 255, 0.55)', () => {
-    drawEgoPosesBackground(ctx, [[makePose(0, 0)]], DISP, LOC)
+    drawEgoPosesBackground(ctx, [[makePose(0, 0)]], DISP, PROJ)
     expect(ctx.fillStyle).toBe('rgba(100, 160, 255, 0.55)')
   })
 })
@@ -140,6 +142,7 @@ describe('drawEgoPosesBackground', () => {
 describe('hitTestEgoPoseGroups', () => {
   const DISP: [number, number] = [1000, 1000]
   const LOC = 'singapore-onenorth'
+  const PROJ = makeMapProjection(LOC, [])
 
   // メートル座標 → canvas ピクセル（テスト内でクリック位置を組み立てる用）
   const toPixel = (x: number, y: number): [number, number] =>
@@ -151,7 +154,7 @@ describe('hitTestEgoPoseGroups', () => {
       [makePose(500, 500), makePose(510, 500)],
     ]
     const [px, py] = toPixel(500, 500)
-    expect(hitTestEgoPoseGroups(groups, [px + 2, py + 2], DISP, LOC, 5)).toBe(1)
+    expect(hitTestEgoPoseGroups(groups, [px + 2, py + 2], DISP, PROJ, 5)).toBe(1)
   })
 
   it('複数グループが半径内にある場合は最近傍の点を持つグループが勝つ', () => {
@@ -162,20 +165,20 @@ describe('hitTestEgoPoseGroups', () => {
     const [px0, py0] = toPixel(100, 100)
     const [px1]      = toPixel(101, 100)
     // 両方が半径内に入るクリック位置（group 1 の点のすぐ近く）
-    expect(hitTestEgoPoseGroups(groups, [px1 + 0.1, py0], DISP, LOC, 10)).toBe(1)
+    expect(hitTestEgoPoseGroups(groups, [px1 + 0.1, py0], DISP, PROJ, 10)).toBe(1)
     // group 0 の点のすぐ近く
-    expect(hitTestEgoPoseGroups(groups, [px0 - 0.1, py0], DISP, LOC, 10)).toBe(0)
+    expect(hitTestEgoPoseGroups(groups, [px0 - 0.1, py0], DISP, PROJ, 10)).toBe(0)
   })
 
   it('半径内に点がなければ null を返す', () => {
     const groups = [[makePose(100, 100)]]
     const [px, py] = toPixel(100, 100)
-    expect(hitTestEgoPoseGroups(groups, [px + 100, py], DISP, LOC, 5)).toBeNull()
+    expect(hitTestEgoPoseGroups(groups, [px + 100, py], DISP, PROJ, 5)).toBeNull()
   })
 
   it('空グループのみ・グループなしでは null を返す', () => {
-    expect(hitTestEgoPoseGroups([], [0, 0], DISP, LOC, 5)).toBeNull()
-    expect(hitTestEgoPoseGroups([[], []], [0, 0], DISP, LOC, 5)).toBeNull()
+    expect(hitTestEgoPoseGroups([], [0, 0], DISP, PROJ, 5)).toBeNull()
+    expect(hitTestEgoPoseGroups([[], []], [0, 0], DISP, PROJ, 5)).toBeNull()
   })
 })
 

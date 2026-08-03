@@ -5,7 +5,8 @@
 import type { EgoPosePoint } from '../types/sensor'
 import type { Annotation } from '../types/annotation'
 import { WAYPOINTS } from '@/config/settings'
-import { egoPoseToPixel, project3DTo2D, bboxCornersToGlobal } from './coordinateUtils'
+import { project3DTo2D, bboxCornersToGlobal } from './coordinateUtils'
+import type { MapProjection } from './coordinateUtils'
 import { getBBoxFrontCenter, getBBoxArrowTip } from './bboxArrowGeometry'
 
 // ── Ego Pose 描画 ────────────────────────────────────────────────────────────
@@ -15,14 +16,13 @@ export function drawEgoPoses(
   poses:       EgoPosePoint[],
   currentIndex: number,
   displaySize: [number, number],
-  location:    string,
+  project:     MapProjection,
   showStartEnd: boolean = true,
   dotRadiusPx: number   = WAYPOINTS.SAMPLE_WAYPOINT_SIZE,  // 通常点の半径px（幅3000px基準）。強調点は2倍、Start/Endは1.5倍
 ): void {
   if (poses.length === 0) return
 
-  const toPixel = (t: number[]): [number, number] =>
-    egoPoseToPixel(t, location, displaySize)
+  const toPixel = (t: number[]): [number, number] => project(t, displaySize)
 
   // basemapが大きいほどサイズを拡大補正（基準: 幅3000px想定）
   const sizeScale = displaySize[0] / 3000
@@ -108,7 +108,7 @@ export function drawEgoPosesBackground(
   ctx:         CanvasRenderingContext2D,
   poseGroups:  EgoPosePoint[][],
   displaySize: [number, number],
-  location:    string,
+  project:     MapProjection,
   dotRadiusPx: number = WAYPOINTS.SCENE_WAYPOINT_SIZE,  // 点の半径px（幅3000px基準）
 ): void {
   if (poseGroups.length === 0) return
@@ -120,7 +120,7 @@ export function drawEgoPosesBackground(
   ctx.save()
   poseGroups.forEach((poses) => {
     if (poses.length === 0) return
-    const toPixel = (t: number[]): [number, number] => egoPoseToPixel(t, location, displaySize)
+    const toPixel = (t: number[]): [number, number] => project(t, displaySize)
 
     ctx.beginPath()
     ctx.strokeStyle = 'rgba(100, 160, 255, 0.4)'
@@ -154,7 +154,7 @@ export function hitTestEgoPoseGroups(
   poseGroups:  EgoPosePoint[][],
   canvasXY:    [number, number],
   displaySize: [number, number],
-  location:    string,
+  project:     MapProjection,
   hitRadiusPx: number,
 ): number | null {
   const [cx, cy] = canvasXY
@@ -163,7 +163,7 @@ export function hitTestEgoPoseGroups(
 
   poseGroups.forEach((poses, groupIndex) => {
     for (const pose of poses) {
-      const [px, py] = egoPoseToPixel(pose.translation, location, displaySize)
+      const [px, py] = project(pose.translation, displaySize)
       const dx = px - cx
       const dy = py - cy
       const dist2 = dx * dx + dy * dy

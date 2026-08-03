@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { project3DTo2D, egoPoseToPixel, bboxCornersToGlobal, quaternionToEulerDeg, eulerDegToQuaternion, globalToSensor, sensorToGlobal } from '@/lib/coordinateUtils'
+import { project3DTo2D, egoPoseToPixel, bboxCornersToGlobal, quaternionToEulerDeg, eulerDegToQuaternion, globalToSensor, sensorToGlobal, makeMapProjection } from '@/lib/coordinateUtils'
 
 // Identity ego pose and sensor: no rotation, no translation
 const IDENTITY_POSE = {
@@ -188,5 +188,41 @@ describe('globalToSensor / sensorToGlobal 往復変換', () => {
     expect(back[0]).toBeCloseTo(sensorPt[0], 5)
     expect(back[1]).toBeCloseTo(sensorPt[1], 5)
     expect(back[2]).toBeCloseTo(sensorPt[2], 5)
+  })
+})
+
+describe('makeMapProjection', () => {
+  const DISP: [number, number] = [1000, 1000]
+
+  it('既知の location では egoPoseToPixel と同じ結果になる', () => {
+    const project = makeMapProjection('singapore-onenorth', [])
+    expect(project([100, 200, 0], DISP)).toEqual(egoPoseToPixel([100, 200, 0], 'singapore-onenorth', DISP))
+  })
+
+  it('location が null ならフィット投影になり、範囲が表示領域に収まる', () => {
+    const points = [[0, 0, 0], [100, 50, 0]]
+    const project = makeMapProjection(null, points)
+    const [x0, y0] = project(points[0], DISP)
+    const [x1, y1] = project(points[1], DISP)
+    for (const v of [x0, y0, x1, y1]) {
+      expect(v).toBeGreaterThanOrEqual(0)
+      expect(v).toBeLessThanOrEqual(1000)
+    }
+    // Y 軸は反転（north が上）
+    expect(y1).toBeLessThan(y0)
+    expect(x1).toBeGreaterThan(x0)
+  })
+
+  it('未知の location でもフィット投影にフォールバックする', () => {
+    const project = makeMapProjection('town01', [[0, 0, 0], [10, 10, 0]])
+    const [x, y] = project([5, 5, 0], DISP)
+    expect(Number.isFinite(x)).toBe(true)
+    expect(Number.isFinite(y)).toBe(true)
+    expect(x).toBeGreaterThan(0)
+  })
+
+  it('点が 1 つ / 0 個でも NaN にならない', () => {
+    expect(makeMapProjection(null, [[3, 3, 0]])([3, 3, 0], DISP).every(Number.isFinite)).toBe(true)
+    expect(makeMapProjection(null, [])([0, 0, 0], DISP).every(Number.isFinite)).toBe(true)
   })
 })

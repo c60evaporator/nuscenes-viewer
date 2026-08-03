@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from './client'
+import { useViewerStore } from '@/store/viewerStore'
 import type { SceneImportResult } from '../types/sceneImport'
 
 // validateImportFolder が返す 6 ファイル（キー名は backend エンドポイントの引数に対応）
@@ -12,12 +13,17 @@ export interface ImportFiles {
   calibrated_sensor_file: File   // calibrated_sensor.json
 }
 
-/** 6 JSON を multipart/form-data で POST /scenes/import に送る */
+/** 6 JSON を multipart/form-data で POST /scenes/import に送る（投入先は選択中データセット） */
 export function useImportScenes() {
   const queryClient = useQueryClient()
+  const currentDatasetId = useViewerStore((s) => s.currentDatasetId)
   return useMutation({
     mutationFn: (files: ImportFiles) => {
+      if (!currentDatasetId) {
+        return Promise.reject(new Error('データセットが選択されていません'))
+      }
       const fd = new FormData()
+      fd.append('dataset_id', currentDatasetId)
       fd.append('scenes_file',            files.scenes_file)
       fd.append('samples_file',           files.samples_file)
       fd.append('sample_data_file',       files.sample_data_file)

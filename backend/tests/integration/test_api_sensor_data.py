@@ -22,6 +22,11 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.config import settings
+from app.models.map import MapMeta
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.dataset import Dataset
 
 # ── 実際に annotations が多い Instance（本番 NuScenes データ） ────────────────
 # conftest.py の real_instance_and_sample fixture で動的に取得するが、
@@ -59,51 +64,69 @@ def _skip_if_no_basemap(location: str) -> None:
         pytest.skip(f"Basemap file not found: {_basemap_path(location)}")
 
 
+@pytest.fixture
+async def real_dataset_id(db_session: AsyncSession) -> str:
+    """実データが入っている（map_set 紐付け済みの）データセット ID.
+
+    basemap は dataset_id 必須かつ「その dataset の map_set にある location」しか
+    返さないため、実データのある環境でのみ実行する。
+    """
+    result = await db_session.execute(
+        select(Dataset.id)
+        .join(MapMeta, MapMeta.map_set_id == Dataset.map_set_id)
+        .limit(1)
+    )
+    dataset_id = result.scalar_one_or_none()
+    if dataset_id is None:
+        pytest.skip("map_set 紐付け済みのデータセットが DB にありません")
+    return dataset_id
+
+
 # ── GET /api/v1/maps/{location}/basemap ───────────────────────────────────────
 
-async def test_basemap_returns_200(client: AsyncClient):
+async def test_basemap_returns_200(client: AsyncClient, real_dataset_id: str):
     _skip_if_no_basemap("boston-seaport")
-    resp = await client.get("/api/v1/maps/boston-seaport/basemap")
+    resp = await client.get(f"/api/v1/maps/boston-seaport/basemap?dataset_id={real_dataset_id}")
     assert resp.status_code == 200
 
 
-async def test_basemap_content_type_is_png(client: AsyncClient):
+async def test_basemap_content_type_is_png(client: AsyncClient, real_dataset_id: str):
     _skip_if_no_basemap("boston-seaport")
-    resp = await client.get("/api/v1/maps/boston-seaport/basemap")
+    resp = await client.get(f"/api/v1/maps/boston-seaport/basemap?dataset_id={real_dataset_id}")
     assert resp.headers["content-type"].startswith("image/png")
 
 
-async def test_basemap_body_not_empty(client: AsyncClient):
+async def test_basemap_body_not_empty(client: AsyncClient, real_dataset_id: str):
     _skip_if_no_basemap("boston-seaport")
-    resp = await client.get("/api/v1/maps/boston-seaport/basemap")
+    resp = await client.get(f"/api/v1/maps/boston-seaport/basemap?dataset_id={real_dataset_id}")
     assert len(resp.content) > 0
 
 
 @pytest.mark.parametrize("location", _ALL_LOCATIONS)
-async def test_basemap_all_locations_return_200(client: AsyncClient, location: str):
+async def test_basemap_all_locations_return_200(client: AsyncClient, location: str, real_dataset_id: str):
     """実在する全 4 ロケーションで 200 が返ること。"""
     _skip_if_no_basemap(location)
-    resp = await client.get(f"/api/v1/maps/{location}/basemap")
+    resp = await client.get(f"/api/v1/maps/{location}/basemap?dataset_id={real_dataset_id}")
     assert resp.status_code == 200
 
 
-async def test_basemap_unknown_location_returns_404(client: AsyncClient):
-    resp = await client.get("/api/v1/maps/unknown-location-xyz/basemap")
+async def test_basemap_unknown_location_returns_404(client: AsyncClient, real_dataset_id: str):
+    resp = await client.get(f"/api/v1/maps/unknown-location-xyz/basemap?dataset_id={real_dataset_id}")
     assert resp.status_code == 404
 
 
-async def test_basemap_path_traversal_returns_400(client: AsyncClient):
+async def test_basemap_path_traversal_returns_400(client: AsyncClient, real_dataset_id: str):
     """パストラバーサル文字を含む location は 400 を返すこと（セキュリティ確認）。"""
-    resp = await client.get("/api/v1/maps/../etc/basemap")
+    resp = await client.get(f"/api/v1/maps/../etc/basemap?dataset_id={real_dataset_id}")
     # FastAPI のルーターが "/" を含む path パラメータをそのまま渡さないケースもあるが、
     # いずれにせよ 400 または 404 が返ること（200 は不可）
     assert resp.status_code in (400, 404, 422)
 
 
-async def test_basemap_dotdot_returns_400(client: AsyncClient):
+async def test_basemap_dotdot_returns_400(client: AsyncClient, real_dataset_id: str):
     """".." を含む location を指定したとき 400 が返ること。"""
     # FastAPI の URL ルーティングが %2F/%2E 等を受け入れる場合の確認
-    resp = await client.get("/api/v1/maps/..%2Fetc%2Fpasswd/basemap")
+    resp = await client.get(f"/api/v1/maps/..%2Fetc%2Fpasswd/basemap?dataset_id={real_dataset_id}")
     assert resp.status_code in (400, 404, 422)
 
 

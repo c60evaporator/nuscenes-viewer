@@ -13,6 +13,7 @@ import { useLogsByLocation } from '@/api/logs'
 import { useSamples, useSampleSensorData } from '@/api/samples'
 import { useCalibratedSensors } from '@/api/sensors'
 import { useMapByLocation } from '@/api/maps'
+import { useMapUnavailableNotice } from '@/lib/mapAvailability'
 import { useViewerStore } from '@/store/viewerStore'
 import { useNavigationStore } from '@/store/navigationStore'
 import { getSampleEgoPose } from '@/lib/egoPoseUtils'
@@ -107,6 +108,8 @@ export default function SampleMapPage({ activeTab, onTabChange }: SampleMapPageP
 
   // Map メタ
   const { data: mapMeta } = useMapByLocation(currentMapLocation)
+  // マップが無い場合はセンサー画像だけ表示し、理由をバナーで知らせる
+  const mapNotice = useMapUnavailableNotice(currentMapLocation)
 
   const handleFeatureClick = (feature: GeoJSONMapFeature, layer: MapLayer) => {
     setSelectedFeature(feature)
@@ -156,19 +159,26 @@ export default function SampleMapPage({ activeTab, onTabChange }: SampleMapPageP
         </RightPane>
       }
     >
-      <SampleMapViewer
-        selectedChannel={selectedChannel}
-        sampleDataMap={sensorDataMap ?? {}}
-        calibSensorMap={calibSensorMap}
-        egoPose={currentEgoPose}
-        mapToken={mapMeta?.token ?? null}
-        location={currentMapLocation}
-        onFeatureClick={handleFeatureClick}
-        selectedFeature={selectedFeature}
-        selectedLayer={selectedLayer}
-        egoPoses={egoPoses ?? []}
-        currentSampleToken={currentSampleToken}
-      />
+      {mapNotice && (
+        <div className="flex-shrink-0 bg-yellow-900/40 text-yellow-200 text-xs px-2 py-1">
+          {mapNotice}
+        </div>
+      )}
+      <div className="flex-1 min-h-0">
+        <SampleMapViewer
+          selectedChannel={selectedChannel}
+          sampleDataMap={sensorDataMap ?? {}}
+          calibSensorMap={calibSensorMap}
+          egoPose={currentEgoPose}
+          mapToken={mapMeta?.token ?? null}
+          location={currentMapLocation}
+          onFeatureClick={handleFeatureClick}
+          selectedFeature={selectedFeature}
+          selectedLayer={selectedLayer}
+          egoPoses={egoPoses ?? []}
+          currentSampleToken={currentSampleToken}
+        />
+      </div>
     </MainLayout>
   )
 }

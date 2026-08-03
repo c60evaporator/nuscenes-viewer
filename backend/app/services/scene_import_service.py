@@ -16,6 +16,11 @@ token の名前空間化:
     その sensors 自体が同じ規則で作られているため一律変換で解決する。
     バリデーションとエラーメッセージは source 空間のまま扱い、DB と突き合わせる箇所だけ
     変換後の値を使う。
+
+マップ未紐付け（dataset.map_set_id is None）の場合:
+    照合先の map_meta が存在しないため log.location の検証をスキップし、その旨を
+    SceneImportResult.warnings で返す。スキップの判断は必ずこのサービス層が
+    DB の dataset.map_set_id を見て行う（リクエスト側のフラグは受け付けない）。
 """
 import logging
 
@@ -97,6 +102,7 @@ async def import_scenes_from_json(
     dry_run: bool = False,
 ) -> SceneImportResult:
     errors = _ErrorCollector()
+    warnings: list[str] = []
 
     # ── 0. 投入先データセットの確認 ──────────────────────────────────────────
     dataset = await DatasetRepository(db).get_by_id(dataset_id)
@@ -139,7 +145,15 @@ async def import_scenes_from_json(
     # バッチ内の突き合わせは source 空間、DB との突き合わせは変換後の値で行う
     repo = SceneImportRepository(db)
 
-    valid_locations   = await repo.get_map_locations(dataset.map_set_id)
+    # map_set 未紐付けのデータセットには照合先の map_meta が無いため location 検証を省く。
+    # スキップの可否は DB 上の dataset.map_set_id のみで決める（リクエスト側の申告は受け付けない）
+    check_locations = dataset.map_set_id is not None
+    valid_locations = (
+        await repo.get_map_locations(dataset.map_set_id) if check_locations else set()
+    )
+    if not check_locations:
+        warnings.append("マップ未紐付けのため location 検証をスキップしました")
+
     valid_sensor_toks = await repo.get_sensor_tokens(dataset_id)
     existing_log_toks = await repo.get_existing_tokens(
         Log, [map_token(log.token) for log in logs], dataset_id
@@ -155,11 +169,12 @@ async def import_scenes_from_json(
     log_toks    = {log.token for log in logs}
     cs_toks     = {c.token for c in css}
 
-    # 2-a. log.location ∈ map_meta
-    for log in logs:
-        if log.location not in valid_locations:
-            errors.add("log_location", file="log.json", token=log.token,
-                       message=f"未知の location: {log.location}")
+    # 2-a. log.location ∈ map_meta（マップ未紐付け時はスキップ）
+    if check_locations:
+        for log in logs:
+            if log.location not in valid_locations:
+                errors.add("log_location", file="log.json", token=log.token,
+                           message=f"未知の location: {log.location}")
 
     # 2-b. calibrated_sensor.sensor_token ∈ sensors テーブル（同一データセット）
     for c in css:
@@ -238,6 +253,7 @@ async def import_scenes_from_json(
             dry_run=True, ok=True,
             imported_counts=counts,
             added_scene_names=added_scene_names,
+            warnings=warnings,
         )
 
     def _row_of(s, **token_fields) -> dict:
@@ -304,9 +320,10 @@ async def import_scenes_from_json(
         logger.exception("scene import failed (rolled back)")
         raise
 
-    logger.info("scene import: %s", counts)
+    logger.info("scene import: %s (warnings=%s)", counts, warnings)
     return SceneImportResult(
         dry_run=False, ok=True,
         imported_counts=counts,
         added_scene_names=added_scene_names,
+        warnings=warnings,
     )

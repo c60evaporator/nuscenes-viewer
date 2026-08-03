@@ -6,6 +6,7 @@ import LayerCheckboxes from '@/components/map/LayerCheckboxes'
 import MapAnnotationInfo from '@/components/map/MapAnnotationInfo'
 import MapViewer from '@/components/map/MapViewer'
 import { useMapByLocation } from '@/api/maps'
+import { useMapUnavailableNotice } from '@/lib/mapAvailability'
 import { useViewerStore } from '@/store/viewerStore'
 import type { TabId } from '@/components/layout/Header'
 import type { GeoJSONMapFeature, MapLayer } from '@/types/map'
@@ -36,6 +37,7 @@ function MapMetaInfo({ version, canvasEdge }: { version?: string; canvasEdge?: n
 export default function MapPage({ activeTab, onTabChange }: MapPageProps) {
   const currentMapLocation = useViewerStore((s) => s.currentMapLocation)
   const { data: mapMeta } = useMapByLocation(currentMapLocation)
+  const mapNotice = useMapUnavailableNotice(currentMapLocation)
 
   const [selectedFeature, setSelectedFeature] = useState<GeoJSONMapFeature | null>(null)
   const [selectedLayer,   setSelectedLayer]   = useState<MapLayer | null>(null)
@@ -67,13 +69,19 @@ export default function MapPage({ activeTab, onTabChange }: MapPageProps) {
         </RightPane>
       }
     >
-      <MapViewer
-        mapToken={mapMeta?.token ?? null}
-        location={currentMapLocation}
-        onFeatureClick={handleFeatureClick}
-        selectedFeature={selectedFeature}
-        selectedLayer={selectedLayer}
-      />
+      {mapNotice ? (
+        <div className="flex-1 flex items-center justify-center text-gray-400 text-sm">
+          {mapNotice}
+        </div>
+      ) : (
+        <MapViewer
+          mapToken={mapMeta?.token ?? null}
+          location={currentMapLocation}
+          onFeatureClick={handleFeatureClick}
+          selectedFeature={selectedFeature}
+          selectedLayer={selectedLayer}
+        />
+      )}
     </MainLayout>
   )
 }

@@ -267,3 +267,62 @@ class TestSceneImportValidation:
         assert res.status_code == 422
         detail = res.json()["detail"]
         assert any(d["file"] == "scene.json" for d in detail)
+
+
+class TestSceneImportWithoutMapSet:
+    """マップ未紐付け（datasets.map_set_id が NULL）データセットへの投入."""
+
+    async def _prepare(self, db_session: AsyncSession, dataset_id: str, sensor_source: str):
+        """マップ未紐付け dataset に sensor だけ用意する（location の照合先は無い）."""
+        db_session.add(Sensor(
+            token=make_token_mapper(dataset_id)(sensor_source),
+            dataset_id=dataset_id,
+            source_token=sensor_source,
+            channel="CAM_FRONT",
+            modality="camera",
+        ))
+        await db_session.flush()
+
+    async def test_import_succeeds_with_unknown_location(
+        self, client: AsyncClient, db_session: AsyncSession, dataset_without_map_set: str,
+    ):
+        """map_meta が無いので location 検証はスキップされ、警告付きで成功する."""
+        sensor_source = "sensor-nomap-src-001"
+        await self._prepare(db_session, dataset_without_map_set, sensor_source)
+
+        payload = _make_payload("town01", sensor_source, suffix="nomap")
+        res = await _post_import(client, payload, dataset_without_map_set)
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["imported_counts"]["scenes"] == 1
+        assert any("location" in w for w in body["warnings"])
+
+    async def test_dry_run_also_reports_warning(
+        self, client: AsyncClient, db_session: AsyncSession, dataset_without_map_set: str,
+    ):
+        sensor_source = "sensor-nomap-src-002"
+        await self._prepare(db_session, dataset_without_map_set, sensor_source)
+
+        payload = _make_payload("town01", sensor_source, suffix="nomapdry")
+        res = await _post_import(client, payload, dataset_without_map_set, dry_run="true")
+        assert res.status_code == 200, res.text
+        assert res.json()["warnings"] != []
+
+    async def test_sensor_token_is_still_validated(
+        self, client: AsyncClient, db_session: AsyncSession, dataset_without_map_set: str,
+    ):
+        """location 検証をスキップしても、他の検証（sensor_token）は効いている."""
+        payload = _make_payload("town01", "no-such-sensor", suffix="nomapbad")
+        res = await _post_import(client, payload, dataset_without_map_set)
+        assert res.status_code == 422
+        assert any(d["file"] == "calibrated_sensor.json" for d in res.json()["detail"])
+
+
+class TestSceneImportWarningsWithMapSet:
+    async def test_no_warnings_when_map_set_linked(
+        self, client: AsyncClient, ref_data: dict[str, str],
+    ):
+        payload = _make_payload(ref_data["location"], ref_data["sensor_token"], suffix="warn")
+        res = await _post_import(client, payload, ref_data["dataset_id"])
+        assert res.status_code == 200, res.text
+        assert res.json()["warnings"] == []

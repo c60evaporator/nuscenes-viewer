@@ -171,7 +171,7 @@ export default function InstanceViewer({
           <Panel defaultSize={50}>
             <div className="w-full h-full relative overflow-hidden">
               <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, background: 'rgba(0,0,0,0.55)', padding: '1px 4px', fontSize: 9, color: '#aaa', pointerEvents: 'none' }}>EGO POSE (scene)</div>
-              {location && currentEgoPose ? (
+              {currentEgoPose ? (
                 <MapCanvas
                   location={location}
                   egoPoses={sceneEgoPoses.length > 0 ? sceneEgoPoses : [currentEgoPose]}
@@ -192,7 +192,7 @@ export default function InstanceViewer({
           <Panel defaultSize={50}>
             <div className="w-full h-full relative overflow-hidden">
               <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, background: 'rgba(0,0,0,0.55)', padding: '1px 4px', fontSize: 9, color: '#aaa', pointerEvents: 'none' }}>EGO POSES (instance)</div>
-              {location && instanceEgoPoses.length > 0 ? (
+              {instanceEgoPoses.length > 0 ? (
                 <MapCanvas
                   location={location}
                   egoPoses={instanceEgoPoses}

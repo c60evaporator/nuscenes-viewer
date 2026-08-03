@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, useLayoutEffect } from 'react'
+import { useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { useBasemap } from '@/api/maps'
 import { WAYPOINTS } from '@/config/settings'
 import { drawEgoPoses, drawEgoPosesBackground, hitTestEgoPoseGroups } from '@/lib/canvasUtils'
-import { egoPoseToPixel } from '@/lib/coordinateUtils'
+import { makeMapProjection } from '@/lib/coordinateUtils'
 import type { EgoPosePoint } from '@/types/sensor'
 
 interface MapCanvasProps {
-  location:       string
+  location:       string | null           // マップ未紐付け / 未登録 location では null
   egoPoses:       EgoPosePoint[]
   currentIndex?:  number                   // 強調する点のインデックス（デフォルト -1）
   cropToContent?: boolean                  // ego pose 範囲に自動ズーム（デフォルト false）
@@ -44,13 +44,33 @@ export default function MapCanvas({
   const { data: bitmap } = useBasemap(location)
   const [pendingReset, setPendingReset] = useState(false)
 
+  // basemap が取れない（マップ未紐付け / この location のマップが未登録）場合は
+  // コンテナサイズの黒背景に軌跡だけを描く
+  const displaySize = useMemo<[number, number]>(
+    () => (bitmap ? [bitmap.width, bitmap.height] : [containerSize.w, containerSize.h]),
+    [bitmap, containerSize.w, containerSize.h],
+  )
+
+  // basemap なしのときは ego pose の範囲を canvas にフィットさせる投影を使う
+  const project = useMemo(
+    () => makeMapProjection(
+      bitmap ? location : null,
+      [
+        ...egoPoses.map((p) => p.translation),
+        ...(backgroundEgoPoseGroups ?? []).flatMap((g) => g.map((p) => p.translation)),
+      ],
+    ),
+    [bitmap, location, egoPoses, backgroundEgoPoseGroups],
+  )
+
   // zoom を ref でも保持（centerPoint effect から stale closure なしで参照するため）
   const zoomRef = useRef(zoom)
   useLayoutEffect(() => { zoomRef.current = zoom })
 
   // basemap 全体がコンテナに収まる最小ズームを計算
   const calcMinZoom = () => {
-    if (!bitmap || containerSize.w === 0 || containerSize.h === 0) return 0.05
+    if (containerSize.w === 0 || containerSize.h === 0) return 0.05
+    if (!bitmap) return 1  // canvas = コンテナサイズなので等倍が最小
     return Math.min(containerSize.w / bitmap.width, containerSize.h / bitmap.height)
   }
 
@@ -76,7 +96,7 @@ export default function MapCanvas({
     })
   }
 
-  // basemap + ego poses を単一 canvas に描画
+  // basemap（あれば） + ego poses を単一 canvas に描画
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
@@ -84,34 +104,39 @@ export default function MapCanvas({
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    if (!bitmap) return
+    const [dispW, dispH] = displaySize
+    if (dispW === 0 || dispH === 0) return
 
-    canvas.width  = bitmap.width
-    canvas.height = bitmap.height
-    ctx.drawImage(bitmap, 0, 0)
+    canvas.width  = dispW
+    canvas.height = dispH
 
-    const displaySize: [number, number] = [bitmap.width, bitmap.height]
+    if (bitmap) {
+      ctx.drawImage(bitmap, 0, 0)
+    } else {
+      ctx.fillStyle = '#111'
+      ctx.fillRect(0, 0, dispW, dispH)
+    }
 
     // 背景シーン群を薄く先に描画
     if (backgroundEgoPoseGroups && backgroundEgoPoseGroups.length > 0) {
-      drawEgoPosesBackground(ctx, backgroundEgoPoseGroups, displaySize, location)
+      drawEgoPosesBackground(ctx, backgroundEgoPoseGroups, displaySize, project)
     }
 
     if (egoPoses.length === 0) return
 
-    drawEgoPoses(ctx, egoPoses, currentIndex, displaySize, location, showStartEnd, waypointSizePx)
-  }, [bitmap, egoPoses, currentIndex, showStartEnd, location, backgroundEgoPoseGroups, waypointSizePx])
+    drawEgoPoses(ctx, egoPoses, currentIndex, displaySize, project, showStartEnd, waypointSizePx)
+  }, [bitmap, egoPoses, currentIndex, showStartEnd, project, backgroundEgoPoseGroups, waypointSizePx, displaySize])
 
   // cropToContent: ego poses の範囲にズームし、重心をコンテナ中央にセンタリング（派生 state）
-  const cropDepsKey = cropToContent
-    ? `${location}-${egoPoses[0]?.sample_token ?? ''}-${egoPoses.length}-${containerSize.w}x${containerSize.h}-${bitmap?.width ?? 0}`
+  // basemap が無い場合はフィット投影で既に範囲全体が収まっているため何もしない
+  const cropDepsKey = cropToContent && bitmap
+    ? `${location}-${egoPoses[0]?.sample_token ?? ''}-${egoPoses.length}-${containerSize.w}x${containerSize.h}-${bitmap.width}`
     : ''
   const [prevCropDepsKey, setPrevCropDepsKey] = useState(cropDepsKey)
 
   if (cropDepsKey && prevCropDepsKey !== cropDepsKey && bitmap && containerSize.w > 0 && containerSize.h > 0 && egoPoses.length > 0) {
     setPrevCropDepsKey(cropDepsKey)
-    const displaySize: [number, number] = [bitmap.width, bitmap.height]
-    const pixels = egoPoses.map((p) => egoPoseToPixel(p.translation, location, displaySize))
+    const pixels = egoPoses.map((p) => project(p.translation, displaySize))
     const pxs    = pixels.map(([px]) => px)
     const pys    = pixels.map(([, py]) => py)
     const minX = Math.min(...pxs), maxX = Math.max(...pxs)
@@ -132,20 +157,18 @@ export default function MapCanvas({
   useEffect(() => {
     if (!centerPoint || !bitmap || cropToContent || fitToMap) return
     if (containerSize.w === 0 || containerSize.h === 0) return
-    const [cx, cy] = egoPoseToPixel(
-      [centerPoint[0], centerPoint[1], 0],
-      location,
-      [bitmap.width, bitmap.height],
-    )
+    const [cx, cy] = project([centerPoint[0], centerPoint[1], 0], displaySize)
     setOffset({
       x: containerSize.w / 2 - cx * zoomRef.current,
       y: containerSize.h / 2 - cy * zoomRef.current,
     })
+    // displaySize / project は bitmap と location から導出されるため依存に含めない
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [centerPoint, bitmap, location, cropToContent, fitToMap, containerSize])
 
   // location または軌跡（先頭 ego pose）が変わったらリセット（派生 state）
   const trajectoryKey = egoPoses[0]?.sample_token ?? ''
-  const locationKey   = `${location}-${trajectoryKey}`
+  const locationKey   = `${location}-${trajectoryKey}-${bitmap ? 'bmp' : 'nobmp'}`
   const [prevLocationKey, setPrevLocationKey] = useState('')
 
   if (prevLocationKey !== locationKey) {
@@ -153,50 +176,57 @@ export default function MapCanvas({
     setPendingReset(true)
   }
 
-  // bitmap と containerSize が揃ったらリセットを実行（派生 state）
-  if (pendingReset && containerSize.w > 0 && bitmap) {
-    const minZ = Math.min(containerSize.w / bitmap.width, containerSize.h / bitmap.height) || 0.05
-
-    if (fitToMap || cropToContent) {
-      setZoom(minZ)
+  // basemap と containerSize が揃ったらリセットを実行（派生 state）
+  if (pendingReset && containerSize.w > 0) {
+    if (!bitmap) {
+      // フィット投影＝コンテナ全体に収まっているので等倍・原点でよい
+      setZoom(1)
       setOffset({ x: 0, y: 0 })
       setPendingReset(false)
-    } else if (egoPoses.length < 2) {
-      if (!centerPoint) setOffset({ x: 0, y: 0 })
-      setZoom(minZ)
-      setPendingReset(false)
     } else {
-      const displaySize: [number, number] = [bitmap.width, bitmap.height]
-      const pixels = egoPoses.map((p) => egoPoseToPixel(p.translation, location, displaySize))
-      const pxs    = pixels.map(([px]) => px)
-      const pys    = pixels.map(([, py]) => py)
-      const minX = Math.min(...pxs), maxX = Math.max(...pxs)
-      const minY = Math.min(...pys), maxY = Math.max(...pys)
-      const maxRange = Math.max((maxX - minX) || 1, (maxY - minY) || 1)
-      const newZoom  = Math.min(Math.max(containerSize.w / (maxRange * 3), minZ), 5)
-      const [cx, cy] = centerPoint
-        ? egoPoseToPixel([centerPoint[0], centerPoint[1], 0], location, displaySize)
-        : [(minX + maxX) / 2, (minY + maxY) / 2]
-      setZoom(newZoom)
-      setOffset({ x: containerSize.w / 2 - cx * newZoom, y: containerSize.h / 2 - cy * newZoom })
-      setPendingReset(false)
+      const minZ = Math.min(containerSize.w / bitmap.width, containerSize.h / bitmap.height) || 0.05
+
+      if (fitToMap || cropToContent) {
+        setZoom(minZ)
+        setOffset({ x: 0, y: 0 })
+        setPendingReset(false)
+      } else if (egoPoses.length < 2) {
+        if (!centerPoint) setOffset({ x: 0, y: 0 })
+        setZoom(minZ)
+        setPendingReset(false)
+      } else {
+        const pixels = egoPoses.map((p) => project(p.translation, displaySize))
+        const pxs    = pixels.map(([px]) => px)
+        const pys    = pixels.map(([, py]) => py)
+        const minX = Math.min(...pxs), maxX = Math.max(...pxs)
+        const minY = Math.min(...pys), maxY = Math.max(...pys)
+        const maxRange = Math.max((maxX - minX) || 1, (maxY - minY) || 1)
+        const newZoom  = Math.min(Math.max(containerSize.w / (maxRange * 3), minZ), 5)
+        const [cx, cy] = centerPoint
+          ? project([centerPoint[0], centerPoint[1], 0], displaySize)
+          : [(minX + maxX) / 2, (minY + maxY) / 2]
+        setZoom(newZoom)
+        setOffset({ x: containerSize.w / 2 - cx * newZoom, y: containerSize.h / 2 - cy * newZoom })
+        setPendingReset(false)
+      }
     }
   }
 
   // マウスイベント位置の背景グループヒットテスト（onBackgroundGroupClick 指定時のみ）
   const hitTestAtEvent = (e: React.MouseEvent): number | null => {
-    if (!onBackgroundGroupClick || !backgroundEgoPoseGroups || !bitmap) return null
+    if (!onBackgroundGroupClick || !backgroundEgoPoseGroups) return null
+    if (displaySize[0] === 0) return null
     const rect = e.currentTarget.getBoundingClientRect()
     const canvasX = (e.clientX - rect.left - offset.x) / zoom
     const canvasY = (e.clientY - rect.top  - offset.y) / zoom
     // 画面上で約8pxのクリック許容（背景ドット半径より少し大きめを下限に）
-    const sizeScale   = bitmap.width / 3000
+    const sizeScale   = displaySize[0] / 3000
     const hitRadiusPx = Math.max(8 / zoom, (WAYPOINTS.SCENE_WAYPOINT_SIZE + 1) * sizeScale)
     return hitTestEgoPoseGroups(
       backgroundEgoPoseGroups,
       [canvasX, canvasY],
-      [bitmap.width, bitmap.height],
-      location,
+      displaySize,
+      project,
       hitRadiusPx,
     )
   }

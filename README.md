@@ -142,20 +142,59 @@ make migrate
 
 ### 6. Data import
 
-This app must load the nuScenes metadata to PostGIS DB before using it, so please run the following commands.
+This app must load the nuScenes metadata to PostGIS DB before using it.
+
+#### Data import with map annotation
+
+If you have a map annotation in the nuScenes map expansion format, import the map annotation first, and then import the nuScenes metadata.
 
 ```bash
-# Import Mini dataset
-docker compose exec api python scripts/import_nuscenes.py --dataset-version v1.0-mini
+# Import map annotation (map expansion)
+docker compose exec api python scripts/import_nuscenes_map.py --map-set-name <map-annotation-name>
+# Import dataset
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-name <dataset-name> \
+  --dataset-version <version-folder-name> \
+  --map-set-name <map-annotation-name>
+```
+
+Note that `--dataset-version` should be the same as the name of the folder containing the metadata JSON files.
+
+Example for nuScenes mini dataset
+
+```bash
 # Import Map expansion
-docker compose exec api python scripts/import_nuscenes_map.py
+docker compose exec api python scripts/import_nuscenes_map.py --map-set-name nuscenes-map-v1.3
+# Import Mini dataset
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-name nuscenes-mini \
+  --dataset-version v1.0-mini \
+  --map-set-name nuscenes-map-v1.3
 ```
 
 Also you can import Trainval dataset as follows (Trainval dataset is huge, so it may take more than 10 minutes).
 
 ```bash
-docker compose exec api python scripts/import_nuscenes.py --dataset-version v1.0-trainval
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-name nuscenes-trainval \
+  --dataset-version v1.0-trainval \
+  --map-set-name nuscenes-map-v1.3
 ```
+
+#### data import without map annotation
+
+If you don't have a map annotation, you can import only the nuScenes metadata by removing `--map-set-name` option.
+
+Example for nuScenes mini dataset
+
+```bash
+# Import Mini dataset
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-name nuscenes-mini \
+  --dataset-version v1.0-mini
+```
+
+### 7. Open the app
 
 Now you can open the app `http://localhost:3000` by Chrome browser. If you launch the app on the remote server, you can access the app by `http://{please specify the host}:3000`.
 
@@ -315,10 +354,46 @@ To import the dataset again, run the follwing command after locate the dataset p
 make dev
 # Migration
 make migrate
-# Import Mini dataset (Please change the dataset name such as `v1.0-trainval`)
-docker compose exec api python scripts/import_nuscenes.py --dataset-version v1.0-mini
 # Import Map expansion
-docker compose exec api python scripts/import_nuscenes_map.py
+docker compose exec api python scripts/import_nuscenes_map.py --map-set-name nuscenes-map-v1.3
+# Import Mini dataset (Please change the dataset name such as `v1.0-trainval`)
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-name nuscenes-mini \
+  --dataset-version v1.0-mini \
+  --map-set-name nuscenes-map-v1.3
+```
+
+#### Import map annotation only
+
+You can import a map annotation only.
+
+```bash
+docker compose exec api python scripts/import_nuscenes_map.py --map-set-name <map-annotation-name>
+```
+
+#### Link nuScenes metadata with map annotation
+
+If you imported a dataset without map annotation and want to link the dataset with a new map annotation, use `scripts/import_nuscenes_map.py`
+
+```bash
+docker compose exec api python scripts/link_map_set.py \
+  --dataset-name <dataset-name> \
+  --map-set-name <map-annotation-name>
+```
+
+if you want to link the dataset that already has a linked map annotation, use `--force` option
+
+```bash
+docker compose exec api python scripts/link_map_set.py \
+  --dataset-name <dataset-name> \
+  --map-set-name <map-annotation-name> \
+  --force
+```
+
+if you want to delete the linkage with the map annotation, use `--detach` option
+
+```bash
+python scripts/link_map_set.py --dataset-name <dataset-name> --detach
 ```
 
 ## Roadmap

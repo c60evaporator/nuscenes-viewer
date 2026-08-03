@@ -23,6 +23,7 @@ import {
   globalToMapPixel,
   egoPoseToPixel,
   NUSCENES_MAP_META,
+  makeMapProjection,
 } from './coordinateUtils'
 import { getBBoxFrontCenter, getBBoxArrowTip } from './bboxArrowGeometry'
 import { WAYPOINTS } from '@/config/settings'
@@ -413,7 +414,7 @@ function drawEgoPoseCell(
   // drawEgoPoses は displaySize[0]/3000 で点サイズを決めるため、
   // transform の縮小分を dotRadiusPx で補正して見た目サイズを維持する
   drawEgoPoses(
-    ctx, mfc.egoPoses, sampleIndex, displaySize, location,
+    ctx, mfc.egoPoses, sampleIndex, displaySize, makeMapProjection(location, []),
     false, WAYPOINTS.SAMPLE_WAYPOINT_SIZE / cellScale,
   )
   ctx.restore()

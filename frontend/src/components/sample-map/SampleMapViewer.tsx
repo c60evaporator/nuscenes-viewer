@@ -3,8 +3,9 @@ import { Group, Panel, Separator } from 'react-resizable-panels'
 import CameraImageCanvas from '@/components/common/CameraImageCanvas'
 import PointCloudCanvas from '@/components/common/PointCloudCanvas'
 import MapViewer from '@/components/map/MapViewer'
-import { apiFetch } from '@/api/client'
+import { mapGeoJSONQueryOptions } from '@/api/maps'
 import { useMapLayerStore, ALL_MAP_LAYERS } from '@/store/mapLayerStore'
+import { useViewerStore } from '@/store/viewerStore'
 import type { CalibratedSensor, EgoPosePoint, SensorDataMap } from '@/types/sensor'
 import type { GeoJSONFeatureCollection, GeoJSONMapFeature, MapLayer } from '@/types/map'
 
@@ -59,12 +60,11 @@ export default function SampleMapViewer({
 
   // 有効レイヤーの GeoJSON を並列フェッチ（MapViewer と同じキーのため TanStack Query がキャッシュ共有）
   const enabledLayers = useMapLayerStore((s) => s.enabledLayers)
+  const datasetId     = useViewerStore((s) => s.currentDatasetId)
   const results = useQueries({
     queries: ALL_MAP_LAYERS.map((layer) => ({
-      queryKey:  ['map-geojson', mapToken, layer] as const,
-      queryFn:   () => apiFetch<GeoJSONFeatureCollection>(`/maps/${mapToken}/geojson?layer=${layer}`),
-      enabled:   !!mapToken && enabledLayers.has(layer),
-      staleTime: 5 * 60 * 1000,
+      ...mapGeoJSONQueryOptions(datasetId ?? '', mapToken ?? '', layer),
+      enabled: !!mapToken && !!datasetId && enabledLayers.has(layer),
     })),
   })
   const mapLayerData = ALL_MAP_LAYERS

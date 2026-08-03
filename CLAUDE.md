@@ -108,6 +108,16 @@ project-root/
   → 書き込み経路（サービス層 / エンドポイント / インポート）が必ず明示的に値を決める
 - `datasets.map_set_id`（RESTRICT）でデータセットが使うマップ一式を指す。
   trainval と mini のように同じマップを使うデータセットは同一 map_set を共有し、複製しない
+- `datasets.map_set_id` は **nullable**（マップなしのデータセット登録を許容する）。
+  後から `scripts/link_map_set.py` で紐付け／解除できる。紐付けロジックは
+  `app/services/map_set_link_service.py` に集約し、CLI 3 本で共有する
+  （location 整合性チェック: dataset の logs.location ⊆ map_set の map_meta.location）
+- maps 系エンドポイントは `dataset_id` を **必須クエリ**で受け取り（`dependencies.get_dataset`）、
+  その dataset が参照する map_set にスコープする。`map_set_id` が NULL のときは
+  `GET /maps` が空リスト、他は 404。省略時に全マップを返すフォールバックは作らない
+- 未紐付けデータセットへの `POST /scenes/import` は log.location の検証をスキップし、
+  `SceneImportResult.warnings` で通知する。スキップ判定は必ずサービス層が
+  DB の `dataset.map_set_id` を見て行う（リクエスト側のフラグは受け付けない）
 - インポート時に token を `uuid5(dataset_id または map_set_id, 元token)` で名前空間化し、
   元 token は各テーブルの `source_token` に保存する（mini と trainval の token 衝突対策）。
   変換の実装は `app/json_conversion/tokens.py` の `make_token_mapper` のみを使う
@@ -254,6 +264,21 @@ docker compose run --rm api python scripts/import_nuscenes.py \
   --map-set-name nuscenes-map-v1.3
 
 # 同名が既にある場合は --overwrite で削除→再投入（配下データも消える）
+
+# 3) マップなしでデータセットを投入する（--map-set-name を省略 → map_set_id = NULL）
+docker compose run --rm api python scripts/import_nuscenes.py \
+  --dataset-name my-dataset --dataset-version v1.0-mini
+
+# 4) 後からマップを紐付ける／解除する
+docker compose run --rm api python scripts/link_map_set.py \
+  --dataset-name my-dataset --map-set-name nuscenes-map-v1.3
+docker compose run --rm api python scripts/link_map_set.py --dataset-name my-dataset --detach
+#   別の map_set が既に紐付いている場合は --force、
+#   dataset の location が map_set に足りない場合は --allow-missing-locations（既定はエラー）
+
+# マップ投入と同時に紐付けることもできる
+docker compose run --rm api python scripts/import_nuscenes_map.py \
+  --map-set-name nuscenes-map-v1.3 --attach-to-dataset my-dataset
 ```
 
 ## 実装上の制約

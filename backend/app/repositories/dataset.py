@@ -11,7 +11,7 @@
 """
 import uuid
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.annotation import Attribute, Category, Instance, SampleAnnotation, Visibility
@@ -89,6 +89,13 @@ class MapSetRepository:
         result = await self.db.execute(select(MapSet).where(MapSet.name == name))
         return result.scalar_one_or_none()
 
+    async def get_all(self, limit: int, offset: int) -> tuple[int, list[MapSet]]:
+        total = await self.db.scalar(select(func.count()).select_from(MapSet)) or 0
+        result = await self.db.execute(
+            select(MapSet).order_by(MapSet.name).limit(limit).offset(offset)
+        )
+        return total, list(result.scalars().all())
+
     async def create(
         self,
         *,
@@ -138,11 +145,43 @@ class DatasetRepository:
         result = await self.db.execute(select(Dataset).where(Dataset.name == name))
         return result.scalar_one_or_none()
 
+    async def get_all(
+        self, limit: int, offset: int
+    ) -> tuple[int, list[tuple[Dataset, str | None]]]:
+        """(total, [(Dataset, map_set_name), ...]) を返す.
+
+        map_set_id は NULL（マップ未紐付け）がありうるため outerjoin する。
+        """
+        total = await self.db.scalar(select(func.count()).select_from(Dataset)) or 0
+        result = await self.db.execute(
+            select(Dataset, MapSet.name)
+            .outerjoin(MapSet, Dataset.map_set_id == MapSet.id)
+            .order_by(Dataset.name)
+            .limit(limit)
+            .offset(offset)
+        )
+        return total, [(ds, name) for ds, name in result.all()]
+
+    async def get_map_set_name(self, dataset: Dataset) -> str | None:
+        """dataset に紐づく map_set の名前（未紐付けなら None）."""
+        if dataset.map_set_id is None:
+            return None
+        return await self.db.scalar(
+            select(MapSet.name).where(MapSet.id == dataset.map_set_id)
+        )
+
+    async def get_log_locations(self, dataset_id: str) -> set[str]:
+        """このデータセットの logs に現れる location の集合."""
+        result = await self.db.execute(
+            select(distinct(Log.location)).where(Log.dataset_id == dataset_id)
+        )
+        return set(result.scalars().all())
+
     async def create(
         self,
         *,
         name: str,
-        map_set_id: str,
+        map_set_id: str | None = None,
         dataset_type: str = "nuscenes",
         version: str | None = None,
         dataroot: str | None = None,

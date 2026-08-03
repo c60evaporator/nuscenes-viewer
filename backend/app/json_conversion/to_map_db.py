@@ -2,12 +2,17 @@
 
 各ロケーション（boston-seaport 等）の JSON ファイルを読み込み、
 FK 制約の順序に従って DB に投入する。既存レコードはスキップ（冪等）。
+
+全レコードは map_set（マップ一式の単位）に属する。token は
+uuid5(map_set_id, 元token) で名前空間化し、元 token は source_token に残す
+（同じマップを別 map_set として二重投入しても衝突しないようにするため）。
+マップ実体を指さない node_token（lane_divider_segments 内等）は DB 上に対応する
+行が無い補助情報のため変換しない。
 """
 import json
 import logging
 import os
 import time
-from uuid import uuid5, NAMESPACE_URL
 import io
 
 from geoalchemy2.shape import from_shape
@@ -23,6 +28,7 @@ from app.json_conversion.schemas_mapexpansion import (
     Hole,
     Polygon as PolygonS,
 )
+from app.json_conversion.tokens import TokenMapper, make_token_mapper, map_token_list
 from app.models.map import (
     MapMeta,
     MapPolygon,
@@ -134,10 +140,18 @@ def _build_point_wkb(x: float, y: float, location: str):
 
 # ── エンティティ別インポート関数 ──────────────────────────────────────────────
 
-async def _import_map_meta(data: MapExpansion, location: str, db: AsyncSession) -> None:
-    token = str(uuid5(NAMESPACE_URL, f"map-meta:{location}"))
+async def _import_map_meta(
+    data: MapExpansion,
+    location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
+    db: AsyncSession,
+) -> None:
+    # map_meta は JSON に token を持たないため、location から生成する（source_token なし）
     row = {
-        "token": token,
+        "token": mapper(f"map-meta:{location}"),
+        "map_set_id": map_set_id,
+        "source_token": None,
         "location": location,
         "version": data.version,
         "canvas_edge": list(data.canvas_edge),
@@ -150,10 +164,15 @@ async def _import_map_meta(data: MapExpansion, location: str, db: AsyncSession) 
 async def _import_map_polygons(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     node_map: dict[str, tuple[float, float]],
     db: AsyncSession,
 ) -> dict[str, Polygon | None]:
-    """MapPolygon を挿入し、token → Shapely Polygon のキャッシュを返す。"""
+    """MapPolygon を挿入し、元token → Shapely Polygon のキャッシュを返す。
+
+    キャッシュのキーは JSON 上の元 token（他エンティティが元 token で参照するため）。
+    """
     rows = []
     geom_cache: dict[str, Polygon | None] = {}
     skipped = 0
@@ -166,7 +185,13 @@ async def _import_map_polygons(
         shape = _build_polygon(p.exterior_node_tokens, p.holes, node_map, location)
         geom_cache[token] = shape
         geom_wkb = _wkb(MultiPolygon([shape])) if shape else None
-        rows.append({"token": token, "location": location, "geom": geom_wkb})
+        rows.append({
+            "token": mapper(token),
+            "map_set_id": map_set_id,
+            "source_token": token,
+            "location": location,
+            "geom": geom_wkb,
+        })
 
     n = await _upsert_ignore(db, MapPolygon, rows)
     logger.info("[%s] map_polygons: %d inserted (skipped null-token: %d)", location, n, skipped)
@@ -176,10 +201,12 @@ async def _import_map_polygons(
 async def _import_map_lines(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     node_map: dict[str, tuple[float, float]],
     db: AsyncSession,
 ) -> dict[str, LineString | None]:
-    """MapLine を挿入し、token → Shapely LineString のキャッシュを返す。"""
+    """MapLine を挿入し、元token → Shapely LineString のキャッシュを返す。"""
     rows = []
     geom_cache: dict[str, LineString | None] = {}
 
@@ -189,7 +216,13 @@ async def _import_map_lines(
         shape = LineString(coords) if len(coords) >= 2 else None
         geom_cache[token] = shape
         geom_wkb = _wkb(shape) if shape else None
-        rows.append({"token": token, "location": location, "geom": geom_wkb})
+        rows.append({
+            "token": mapper(token),
+            "map_set_id": map_set_id,
+            "source_token": token,
+            "location": location,
+            "geom": geom_wkb,
+        })
 
     n = await _upsert_ignore(db, MapLine, rows)
     logger.info("[%s] map_lines: %d inserted", location, n)
@@ -199,6 +232,8 @@ async def _import_map_lines(
 async def _import_drivable_areas(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     geom_cache: dict[str, Polygon | None],
     db: AsyncSession,
 ) -> None:
@@ -208,9 +243,12 @@ async def _import_drivable_areas(
         shapes = [geom_cache[t] for t in valid_tokens if t in geom_cache and geom_cache[t]]
         geom_wkb = _wkb(MultiPolygon(shapes)) if shapes else None
         rows.append({
-            "token": str(da.token),
+            "token": mapper(str(da.token)),
+            "map_set_id": map_set_id,
+            "source_token": str(da.token),
             "location": location,
-            "polygon_tokens": valid_tokens,
+            # map_polygons 行を指す参照リストなので名前空間化する
+            "polygon_tokens": map_token_list(mapper, valid_tokens),
             "geom": geom_wkb,
         })
 
@@ -221,6 +259,8 @@ async def _import_drivable_areas(
 async def _import_road_segments(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     polygon_schema_map: dict[str, PolygonS],
     geom_cache: dict[str, Polygon | None],
     node_map: dict[str, tuple[float, float]],
@@ -232,11 +272,13 @@ async def _import_road_segments(
         poly_schema = polygon_schema_map.get(pt)
         geom_wkb = _build_polygon_wkb(poly_schema, node_map, location) if poly_schema else None
         rows.append({
-            "token": str(rs.token),
+            "token": mapper(str(rs.token)),
+            "map_set_id": map_set_id,
+            "source_token": str(rs.token),
             "location": location,
-            "polygon_token": pt,
+            "polygon_token": mapper(pt),
             "is_intersection": rs.is_intersection,
-            "drivable_area_token": str(rs.drivable_area_token) if rs.drivable_area_token else None,
+            "drivable_area_token": mapper(str(rs.drivable_area_token)) if rs.drivable_area_token else None,
             "geom": geom_wkb,
         })
 
@@ -247,11 +289,13 @@ async def _import_road_segments(
 async def _import_road_blocks(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     polygon_schema_map: dict[str, PolygonS],
     node_map: dict[str, tuple[float, float]],
     db: AsyncSession,
 ) -> set[str]:
-    """RoadBlock を挿入し、挿入済みトークンセットを返す。
+    """RoadBlock を挿入し、挿入済みトークン（元token）のセットを返す。
 
     polygon_token が null の road_block はスキップ（Singapore の一部マップ）。
     後続の stop_lines 等がこのセットを使って存在しない FK を NULL に落とす。
@@ -269,12 +313,14 @@ async def _import_road_blocks(
         token = str(rb.token)
         inserted_tokens.add(token)
         rows.append({
-            "token": token,
+            "token": mapper(token),
+            "map_set_id": map_set_id,
+            "source_token": token,
             "location": location,
-            "polygon_token": pt,
-            "from_edge_line_token": str(rb.from_edge_line_token) if rb.from_edge_line_token else None,
-            "to_edge_line_token": str(rb.to_edge_line_token) if rb.to_edge_line_token else None,
-            "road_segment_token": str(rb.road_segment_token),
+            "polygon_token": mapper(pt),
+            "from_edge_line_token": mapper(str(rb.from_edge_line_token)) if rb.from_edge_line_token else None,
+            "to_edge_line_token": mapper(str(rb.to_edge_line_token)) if rb.to_edge_line_token else None,
+            "road_segment_token": mapper(str(rb.road_segment_token)),
             "geom": geom_wkb,
         })
 
@@ -286,6 +332,8 @@ async def _import_road_blocks(
 async def _import_lanes(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     polygon_schema_map: dict[str, PolygonS],
     node_map: dict[str, tuple[float, float]],
     db: AsyncSession,
@@ -303,12 +351,15 @@ async def _import_lanes(
         geom_wkb = _build_polygon_wkb(poly_schema, node_map, location) if poly_schema else None
         conn = conn_map.get(token)
         rows.append({
-            "token": token,
+            "token": mapper(token),
+            "map_set_id": map_set_id,
+            "source_token": token,
             "location": location,
-            "polygon_token": pt,
+            "polygon_token": mapper(pt),
             "lane_type": ln.lane_type,
-            "from_edge_line_token": str(ln.from_edge_line_token) if ln.from_edge_line_token else None,
-            "to_edge_line_token": str(ln.to_edge_line_token) if ln.to_edge_line_token else None,
+            "from_edge_line_token": mapper(str(ln.from_edge_line_token)) if ln.from_edge_line_token else None,
+            "to_edge_line_token": mapper(str(ln.to_edge_line_token)) if ln.to_edge_line_token else None,
+            # node_token は DB 上に対応行が無い補助情報のため変換しない
             "left_lane_divider_segments": [
                 {"node_token": str(s.node_token), "segment_type": s.segment_type}
                 for s in ln.left_lane_divider_segments
@@ -318,8 +369,9 @@ async def _import_lanes(
                 for s in ln.right_lane_divider_segments
             ],
             "arcline_path": arcline_map.get(token, []),
-            "incoming_tokens": [str(t) for t in conn.incoming] if conn else [],
-            "outgoing_tokens": [str(t) for t in conn.outgoing] if conn else [],
+            # lanes / lane_connectors 行を指す参照リストなので名前空間化する
+            "incoming_tokens": map_token_list(mapper, conn.incoming) if conn else [],
+            "outgoing_tokens": map_token_list(mapper, conn.outgoing) if conn else [],
             "geom": geom_wkb,
         })
 
@@ -330,6 +382,8 @@ async def _import_lanes(
 async def _import_lane_connectors(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     polygon_schema_map: dict[str, PolygonS],
     node_map: dict[str, tuple[float, float]],
     db: AsyncSession,
@@ -345,12 +399,15 @@ async def _import_lane_connectors(
         geom_wkb = _build_polygon_wkb(poly_schema, node_map, location) if poly_schema else None
         conn = conn_map.get(token)
         rows.append({
-            "token": token,
+            "token": mapper(token),
+            "map_set_id": map_set_id,
+            "source_token": token,
             "location": location,
-            "polygon_token": pt,
+            "polygon_token": mapper(pt) if pt else None,
             "arcline_path": arcline_map.get(token, []),
-            "incoming_tokens": [str(t) for t in conn.incoming] if conn else [],
-            "outgoing_tokens": [str(t) for t in conn.outgoing] if conn else [],
+            # lanes / lane_connectors 行を指す参照リストなので名前空間化する
+            "incoming_tokens": map_token_list(mapper, conn.incoming) if conn else [],
+            "outgoing_tokens": map_token_list(mapper, conn.outgoing) if conn else [],
             "geom": geom_wkb,
         })
 
@@ -361,6 +418,8 @@ async def _import_lane_connectors(
 async def _import_lane_dividers(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     line_geom_cache: dict[str, LineString | None],
     db: AsyncSession,
 ) -> None:
@@ -370,9 +429,12 @@ async def _import_lane_dividers(
         lt = str(ld.line_token)
         shape = line_geom_cache.get(lt)
         rows.append({
-            "token": token,
+            "token": mapper(token),
+            "map_set_id": map_set_id,
+            "source_token": token,
             "location": location,
-            "line_token": lt,
+            "line_token": mapper(lt),
+            # node_token は DB 上に対応行が無い補助情報のため変換しない
             "lane_divider_segments": [
                 {"node_token": str(s.node_token), "segment_type": s.segment_type}
                 for s in ld.lane_divider_segments
@@ -387,6 +449,8 @@ async def _import_lane_dividers(
 async def _import_road_dividers(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     line_geom_cache: dict[str, LineString | None],
     db: AsyncSession,
 ) -> None:
@@ -399,10 +463,12 @@ async def _import_road_dividers(
         lt = str(rd.line_token)
         shape = line_geom_cache.get(lt)
         rows.append({
-            "token": str(rd.token),
+            "token": mapper(str(rd.token)),
+            "map_set_id": map_set_id,
+            "source_token": str(rd.token),
             "location": location,
-            "line_token": lt,
-            "road_segment_token": str(rd.road_segment_token),
+            "line_token": mapper(lt),
+            "road_segment_token": mapper(str(rd.road_segment_token)),
             "geom": _wkb(shape) if shape else None,
         })
 
@@ -413,6 +479,8 @@ async def _import_road_dividers(
 async def _import_ped_crossings(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     polygon_schema_map: dict[str, PolygonS],
     node_map: dict[str, tuple[float, float]],
     db: AsyncSession,
@@ -427,10 +495,12 @@ async def _import_ped_crossings(
         poly_schema = polygon_schema_map.get(pt)
         geom_wkb = _build_polygon_wkb(poly_schema, node_map, location) if poly_schema else None
         rows.append({
-            "token": str(pc.token),
+            "token": mapper(str(pc.token)),
+            "map_set_id": map_set_id,
+            "source_token": str(pc.token),
             "location": location,
-            "polygon_token": pt,
-            "road_segment_token": str(pc.road_segment_token),
+            "polygon_token": mapper(pt),
+            "road_segment_token": mapper(str(pc.road_segment_token)),
             "geom": geom_wkb,
         })
 
@@ -441,6 +511,8 @@ async def _import_ped_crossings(
 async def _import_walkways(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     polygon_schema_map: dict[str, PolygonS],
     node_map: dict[str, tuple[float, float]],
     db: AsyncSession,
@@ -451,9 +523,11 @@ async def _import_walkways(
         poly_schema = polygon_schema_map.get(pt)
         geom_wkb = _build_polygon_wkb(poly_schema, node_map, location) if poly_schema else None
         rows.append({
-            "token": str(w.token),
+            "token": mapper(str(w.token)),
+            "map_set_id": map_set_id,
+            "source_token": str(w.token),
             "location": location,
-            "polygon_token": pt,
+            "polygon_token": mapper(pt),
             "geom": geom_wkb,
         })
 
@@ -464,6 +538,8 @@ async def _import_walkways(
 async def _import_stop_lines(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     polygon_schema_map: dict[str, PolygonS],
     node_map: dict[str, tuple[float, float]],
     valid_road_block_tokens: set[str],
@@ -479,13 +555,16 @@ async def _import_stop_lines(
         if rb_token and rb_token not in valid_road_block_tokens:
             rb_token = None
         rows.append({
-            "token": str(sl.token),
+            "token": mapper(str(sl.token)),
+            "map_set_id": map_set_id,
+            "source_token": str(sl.token),
             "location": location,
-            "polygon_token": pt,
+            "polygon_token": mapper(pt),
             "stop_line_type": sl.stop_line_type,
-            "road_block_token": rb_token,
-            "ped_crossing_tokens": [str(t) for t in sl.ped_crossing_tokens],
-            "traffic_light_tokens": [str(t) for t in sl.traffic_light_tokens],
+            "road_block_token": mapper(rb_token),
+            # ped_crossings / traffic_lights 行を指す参照リストなので名前空間化する
+            "ped_crossing_tokens": map_token_list(mapper, sl.ped_crossing_tokens),
+            "traffic_light_tokens": map_token_list(mapper, sl.traffic_light_tokens),
             "geom": geom_wkb,
         })
 
@@ -496,6 +575,8 @@ async def _import_stop_lines(
 async def _import_carpark_areas(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     polygon_schema_map: dict[str, PolygonS],
     node_map: dict[str, tuple[float, float]],
     valid_road_block_tokens: set[str],
@@ -513,11 +594,13 @@ async def _import_carpark_areas(
         poly_schema = polygon_schema_map.get(pt)
         geom_wkb = _build_polygon_wkb(poly_schema, node_map, location) if poly_schema else None
         rows.append({
-            "token": str(ca.token),
+            "token": mapper(str(ca.token)),
+            "map_set_id": map_set_id,
+            "source_token": str(ca.token),
             "location": location,
-            "polygon_token": pt,
+            "polygon_token": mapper(pt),
             "orientation": ca.orientation,
-            "road_block_token": rb_token,
+            "road_block_token": mapper(rb_token),
             "geom": geom_wkb,
         })
 
@@ -528,6 +611,8 @@ async def _import_carpark_areas(
 async def _import_traffic_lights(
     data: MapExpansion,
     location: str,
+    map_set_id: str,
+    mapper: TokenMapper,
     valid_road_block_tokens: set[str],
     db: AsyncSession,
 ) -> None:
@@ -541,11 +626,13 @@ async def _import_traffic_lights(
             continue
         geom_wkb = _build_point_wkb(tl.pose.tx, tl.pose.ty, location)
         rows.append({
-            "token": str(tl.token),
+            "token": mapper(str(tl.token)),
+            "map_set_id": map_set_id,
+            "source_token": str(tl.token),
             "location": location,
-            "line_token": str(tl.line_token),
+            "line_token": mapper(str(tl.line_token)),
             "traffic_light_type": tl.traffic_light_type,
-            "from_road_block_token": rb_token,
+            "from_road_block_token": mapper(rb_token),
             "items": [item.model_dump(mode="json") for item in tl.items],
             "pose": tl.pose.model_dump(mode="json"),
             "geom": geom_wkb,
@@ -559,6 +646,7 @@ async def _import_traffic_lights(
 
 async def import_map(
     location: str,
+    map_set_id: str,
     data_root: str = settings.NUSCENES_DATAROOT,
 ) -> None:
     """指定ロケーションの Map expansion JSON を DB に一括投入する（冪等）。
@@ -567,10 +655,13 @@ async def import_map(
     ----------
     location:
         マップロケーション名。例: "boston-seaport", "singapore-onenorth"
+    map_set_id:
+        投入先マップセットの ID。token の名前空間にも使う。
     data_root:
         NuScenes データルートディレクトリ。
     """
     t0 = time.perf_counter()
+    mapper = make_token_mapper(map_set_id)
     relative_path = f"maps/expansion/{location}.json"
     logger.info("[%s] Loading map: %s", location, relative_path)
 
@@ -599,29 +690,29 @@ async def import_map(
 
     async with AsyncSessionLocal() as db:
         try:
-            await _import_map_meta(data, location, db)
+            await _import_map_meta(data, location, map_set_id, mapper, db)
 
             # map_polygons / map_lines はFK依存なし → 順次挿入（geomキャッシュ取得）
-            geom_cache = await _import_map_polygons(data, location, node_map, db)
-            line_geom_cache = await _import_map_lines(data, location, node_map, db)
+            geom_cache = await _import_map_polygons(data, location, map_set_id, mapper, node_map, db)
+            line_geom_cache = await _import_map_lines(data, location, map_set_id, mapper, node_map, db)
 
             # FK順: drivable_areas → road_segments → road_blocks
-            await _import_drivable_areas(data, location, geom_cache, db)
-            await _import_road_segments(data, location, polygon_schema_map, geom_cache, node_map, db)
-            valid_rb_tokens = await _import_road_blocks(data, location, polygon_schema_map, node_map, db)
+            await _import_drivable_areas(data, location, map_set_id, mapper, geom_cache, db)
+            await _import_road_segments(data, location, map_set_id, mapper, polygon_schema_map, geom_cache, node_map, db)
+            valid_rb_tokens = await _import_road_blocks(data, location, map_set_id, mapper, polygon_schema_map, node_map, db)
 
             # road_blocks 以降（map_polygons / map_lines に依存するが road_blocks 間は独立）
-            await _import_lanes(data, location, polygon_schema_map, node_map, db)
-            await _import_lane_connectors(data, location, polygon_schema_map, node_map, db)
-            await _import_lane_dividers(data, location, line_geom_cache, db)
-            await _import_road_dividers(data, location, line_geom_cache, db)
+            await _import_lanes(data, location, map_set_id, mapper, polygon_schema_map, node_map, db)
+            await _import_lane_connectors(data, location, map_set_id, mapper, polygon_schema_map, node_map, db)
+            await _import_lane_dividers(data, location, map_set_id, mapper, line_geom_cache, db)
+            await _import_road_dividers(data, location, map_set_id, mapper, line_geom_cache, db)
 
             # 最終層（road_segments / road_blocks に依存）
-            await _import_ped_crossings(data, location, polygon_schema_map, node_map, db)
-            await _import_walkways(data, location, polygon_schema_map, node_map, db)
-            await _import_stop_lines(data, location, polygon_schema_map, node_map, valid_rb_tokens, db)
-            await _import_carpark_areas(data, location, polygon_schema_map, node_map, valid_rb_tokens, db)
-            await _import_traffic_lights(data, location, valid_rb_tokens, db)
+            await _import_ped_crossings(data, location, map_set_id, mapper, polygon_schema_map, node_map, db)
+            await _import_walkways(data, location, map_set_id, mapper, polygon_schema_map, node_map, db)
+            await _import_stop_lines(data, location, map_set_id, mapper, polygon_schema_map, node_map, valid_rb_tokens, db)
+            await _import_carpark_areas(data, location, map_set_id, mapper, polygon_schema_map, node_map, valid_rb_tokens, db)
+            await _import_traffic_lights(data, location, map_set_id, mapper, valid_rb_tokens, db)
 
             await db.commit()
             logger.info("[%s] Map import complete. (total=%.1fs)", location, time.perf_counter() - t0)
@@ -632,8 +723,11 @@ async def import_map(
             raise
 
 
-async def import_all_maps(data_root: str = settings.NUSCENES_DATAROOT) -> None:
-    """全4ロケーションを順次インポートする。"""
+async def import_all_maps(
+    map_set_id: str,
+    data_root: str = settings.NUSCENES_DATAROOT,
+) -> None:
+    """全4ロケーションを指定 map_set に順次インポートする。"""
     t_all = time.perf_counter()
     locations = [
         "boston-seaport",
@@ -641,7 +735,7 @@ async def import_all_maps(data_root: str = settings.NUSCENES_DATAROOT) -> None:
         "singapore-hollandvillage",
         "singapore-queenstown",
     ]
-    logger.info("=== Map expansion import start (%d locations) ===", len(locations))
+    logger.info("=== Map expansion import start (%d locations, map_set=%s) ===", len(locations), map_set_id)
     for loc in locations:
-        await import_map(loc, data_root)
+        await import_map(loc, map_set_id, data_root)
     logger.info("=== Map expansion import complete. (total=%.1fs) ===", time.perf_counter() - t_all)

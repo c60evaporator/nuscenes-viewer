@@ -1,14 +1,20 @@
 from app.models.scene import Sample
-from sqlalchemy import String, Integer, ForeignKey, JSON, Table, Column
+from sqlalchemy import String, Integer, ForeignKey, Index, JSON, Table, Column
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from app.db.base import Base
- 
- 
+
+
 class Category(Base):
     """物体カテゴリ（car, pedestrian等）"""
     __tablename__ = "categories"
     # Columns
     token:       Mapped[str]      = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id:  Mapped[str]      = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     name:        Mapped[str]      = mapped_column(String, nullable=False)
     description: Mapped[str | None] = mapped_column(String, nullable=True)
     # Relationships
@@ -17,22 +23,34 @@ class Category(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
- 
- 
+
+
 class Attribute(Base):
     """アノテーション属性（vehicle.moving等）"""
     __tablename__ = "attributes"
     # Columns
     token:       Mapped[str]      = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id:  Mapped[str]      = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     name:        Mapped[str]      = mapped_column(String, nullable=False)
     description: Mapped[str | None] = mapped_column(String, nullable=True)
- 
- 
+
+
 class Instance(Base):
     """物体インスタンス（シーンをまたぐ同一物体の追跡単位）"""
     __tablename__ = "instances"
     # Columns
     token:           Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id:      Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token:    Mapped[str | None] = mapped_column(String, nullable=True)
     category_token:  Mapped[str] = mapped_column(
         ForeignKey("categories.token", ondelete="RESTRICT"), nullable=False
     )
@@ -54,18 +72,25 @@ class Instance(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
- 
- 
+
+
 class Visibility(Base):
     """可視性レベル（0-40%, 40-60%, 60-80%, 80-100%）"""
     __tablename__ = "visibilities"
     # Columns
     token:       Mapped[str]      = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id:  Mapped[str]      = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     level:       Mapped[str]      = mapped_column(String, nullable=False)
     description: Mapped[str | None] = mapped_column(String, nullable=True)
- 
- 
+
+
 # SampleAnnotation ↔ Attribute の多対多中間テーブル
+# 両端の FK が dataset_id を持つため、この表自体には dataset_id を持たせない
 annotation_attribute = Table(
     "annotation_attributes",
     Base.metadata,
@@ -80,13 +105,23 @@ annotation_attribute = Table(
         primary_key=True,
     ),
 )
- 
- 
+
+
 class SampleAnnotation(Base):
     """1フレームの3Dバウンディングボックスアノテーション"""
     __tablename__ = "sample_annotations"
+    __table_args__ = (
+        # sample 単位のアノテーション取得をデータセット内で絞り込むための複合インデックス
+        Index("ix_sample_annotations_dataset_sample_token", "dataset_id", "sample_token"),
+    )
     # Columns
     token:          Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id:     Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token:   Mapped[str | None] = mapped_column(String, nullable=True)
     sample_token:   Mapped[str] = mapped_column(
         ForeignKey("samples.token", ondelete="CASCADE"), nullable=False, index=True
     )

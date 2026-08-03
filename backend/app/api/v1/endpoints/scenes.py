@@ -28,15 +28,19 @@ async def import_scenes(
     ego_pose_file:          UploadFile = File(...),
     log_file:               UploadFile = File(...),
     calibrated_sensor_file: UploadFile = File(...),
+    dataset_id: str = Form(..., description="投入先データセットの ID"),
     dry_run: bool = Form(False),
     db: AsyncSession = Depends(get_db),
 ):
     """nuScenes 形式の 6 JSON から scene 一式を追加する（1 リクエスト・1 トランザクション）.
 
     dry_run=True のときはバリデーションのみ実施し、投入予定件数を返す。
+    JSON 内の token は元データセットの token（source 空間）として扱い、
+    dataset_id を名前空間として変換したうえで投入する。
     """
     return await import_scenes_from_json(
         db,
+        dataset_id=dataset_id,
         scenes_json=await scenes_file.read(),
         samples_json=await samples_file.read(),
         sample_data_json=await sample_data_file.read(),

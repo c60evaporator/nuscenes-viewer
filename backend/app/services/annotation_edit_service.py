@@ -37,11 +37,12 @@ async def create_chain_modify(
     if base is not None:
         existing_modify = await edit_repo.get_modify_by_base(target_token)
         if existing_modify is None:
-            # 新規 modify edit を作成
+            # 新規 modify edit を作成（dataset_id は編集元 SampleAnnotation から引き継ぐ）
             kwargs = {
                 'base_token':     target_token,
                 'sample_token':   base.sample_token,
                 'instance_token': base.instance_token,
+                'dataset_id':     base.dataset_id,
             }
             if field == 'prev':
                 kwargs['prev'] = new_value

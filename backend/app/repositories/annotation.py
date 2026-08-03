@@ -349,10 +349,12 @@ class AnnotationRepository:
         return list(result.scalars().all())
 
     async def update(
-        self, token: str, data: AnnotationUpdate
+        self, token: str, data: AnnotationUpdate, dataset_id: str
     ) -> SampleAnnotation | None:
         """
         SampleAnnotation を直接更新せず, annotation_edits に modify レコードを作成/更新する.
+
+        dataset_id は呼び出し元 (エンドポイント) が解決して渡す.
 
         既存 SampleAnnotation の場合: annotation_edits('modify') を作成/更新
         AnnotationEdit('add') の場合: そのレコード自体を直接更新
@@ -379,6 +381,7 @@ class AnnotationRepository:
                     base_token=token,
                     sample_token=base_ann.sample_token,
                     instance_token=base_ann.instance_token,
+                    dataset_id=dataset_id,
                     translation=data.translation,
                     rotation=data.rotation,
                     size=data.size,

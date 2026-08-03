@@ -32,6 +32,7 @@ async def delete_scene(db: AsyncSession, token: str) -> SceneDeleteResult:
 
     scene_name = scene.name
     log_token  = scene.log_token
+    dataset_id = scene.dataset_id
 
     # ── 2. 削除前に CASCADE 対象の件数と孤児候補 token を収集 ────────────────
     counts = await repo.count_children(token)
@@ -44,7 +45,7 @@ async def delete_scene(db: AsyncSession, token: str) -> SceneDeleteResult:
         counts["ego_pose"]          = await repo.delete_orphan_ego_poses(ep_tokens)
         counts["calibrated_sensor"] = await repo.delete_orphan_calibrated_sensors(cs_tokens)
         counts["log"]               = await repo.delete_orphan_logs([log_token])
-        counts["instance_edits"]    = await repo.delete_orphan_instance_edits()
+        counts["instance_edits"]    = await repo.delete_orphan_instance_edits(dataset_id)
         await db.commit()
     except Exception:
         await db.rollback()

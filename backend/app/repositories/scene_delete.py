@@ -104,17 +104,19 @@ class SceneDeleteRepository:
             tokens,
         )
 
-    async def delete_orphan_instance_edits(self) -> int:
+    async def delete_orphan_instance_edits(self, dataset_id: str) -> int:
         """残った annotation_edits から参照されていない instance_edits を削除する.
 
         instance_edits は全レコードがユーザ作成のため is_user_created 条件なし。
+        他データセットの孤児まで巻き込まないよう dataset_id で絞る。
         """
         result = await self.db.execute(
             delete(InstanceEdit).where(
+                InstanceEdit.dataset_id == dataset_id,
                 ~exists(
                     select(AnnotationEdit.token)
                     .where(AnnotationEdit.instance_token == InstanceEdit.token)
-                )
+                ),
             )
         )
         return result.rowcount

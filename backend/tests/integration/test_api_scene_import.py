@@ -2,12 +2,37 @@
 
 conftest の client / db_session を利用する。エンドポイント内の commit は
 外側トランザクションの rollback（fixture teardown）で巻き戻される。
+
+アップロードする JSON の token は「元データセットの token（source 空間）」であり、
+DB には uuid5(dataset_id, 元token) に変換されて入る。DB 上の token を参照する
+アサーションでは _db_token() で変換する。
 """
 import json
 
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.json_conversion.tokens import make_token_mapper
+from app.models.dataset import Dataset
+from app.models.map import MapMeta
+from app.models.sensor import Sensor
 
 _P = "test-scnimp"   # 既存 DB の 32-hex token と衝突しない prefix
+
+
+def _db_token(dataset_id: str, source_token: str) -> str:
+    """アップロード token（source 空間）→ DB 上の token."""
+    return make_token_mapper(dataset_id)(source_token)
+
+
+async def _post_import(
+    client: AsyncClient, payload: dict, dataset_id: str, *, dry_run: str = "false"
+):
+    return await client.post(
+        "/api/v1/scenes/import",
+        files=_to_files(payload),
+        data={"dry_run": dry_run, "dataset_id": dataset_id},
+    )
 
 
 def _make_payload(location: str, sensor_token: str, suffix: str = "a") -> dict[str, list[dict]]:
@@ -76,8 +101,7 @@ def _to_files(payload: dict[str, list[dict]]) -> dict[str, tuple[str, bytes, str
 class TestSceneImportSuccess:
     async def test_import_success(self, client: AsyncClient, ref_data: dict[str, str]):
         payload = _make_payload(ref_data["location"], ref_data["sensor_token"])
-        res = await client.post("/api/v1/scenes/import", files=_to_files(payload),
-                                data={"dry_run": "false"})
+        res = await _post_import(client, payload, ref_data["dataset_id"])
         assert res.status_code == 200, res.text
         body = res.json()
         assert body["ok"] is True
@@ -89,8 +113,8 @@ class TestSceneImportSuccess:
         assert body["added_scene_names"] == ["scene-import-test"]
         assert body["errors"] == []
 
-        # scene が is_user_created=true で登録されていること
-        scene_token = payload["scene.json"][0]["token"]
+        # scene が is_user_created=true で登録されていること（token は名前空間化済み）
+        scene_token = _db_token(ref_data["dataset_id"], payload["scene.json"][0]["token"])
         res2 = await client.get(f"/api/v1/scenes/{scene_token}")
         assert res2.status_code == 200
         assert res2.json()["is_user_created"] is True
@@ -111,8 +135,7 @@ class TestSceneImportSuccess:
         dedup されることを検証する（空 DB でも自己完結）。
         """
         payload1 = _make_payload(ref_data["location"], ref_data["sensor_token"], suffix="d1")
-        res1 = await client.post("/api/v1/scenes/import", files=_to_files(payload1),
-                                 data={"dry_run": "false"})
+        res1 = await _post_import(client, payload1, ref_data["dataset_id"])
         assert res1.status_code == 200, res1.text
         assert res1.json()["imported_counts"]["calibrated_sensor"] == 1
 
@@ -122,42 +145,90 @@ class TestSceneImportSuccess:
         payload2["calibrated_sensor.json"][0]["token"] = cs_token
         for sd in payload2["sample_data.json"]:
             sd["calibrated_sensor_token"] = cs_token
-        res2 = await client.post("/api/v1/scenes/import", files=_to_files(payload2),
-                                 data={"dry_run": "false"})
+        res2 = await _post_import(client, payload2, ref_data["dataset_id"])
         assert res2.status_code == 200, res2.text
         assert res2.json()["imported_counts"]["calibrated_sensor"] == 0
         assert res2.json()["imported_counts"]["scenes"] == 1
 
     async def test_dry_run_does_not_insert(self, client: AsyncClient, ref_data: dict[str, str]):
         payload = _make_payload(ref_data["location"], ref_data["sensor_token"])
-        res = await client.post("/api/v1/scenes/import", files=_to_files(payload),
-                                data={"dry_run": "true"})
+        res = await _post_import(client, payload, ref_data["dataset_id"], dry_run="true")
         assert res.status_code == 200, res.text
         body = res.json()
         assert body["dry_run"] is True
         assert body["imported_counts"]["scenes"] == 1
         # DB には入っていない
-        scene_token = payload["scene.json"][0]["token"]
+        scene_token = _db_token(ref_data["dataset_id"], payload["scene.json"][0]["token"])
         res2 = await client.get(f"/api/v1/scenes/{scene_token}")
         assert res2.status_code == 404
 
+    async def test_same_payload_into_two_datasets(
+        self, client: AsyncClient, db_session: AsyncSession, ref_data: dict[str, str],
+    ):
+        """同一の scene JSON を 2 つの dataset に投入できる（token 衝突しない）."""
+        other = Dataset(
+            id="00000000-0000-4000-8000-0000000000fd",
+            name="test-dataset-2",
+            dataset_type="nuscenes",
+            version="v1.0-test",
+            map_set_id=ref_data["map_set_id"],
+        )
+        # 2 つ目の dataset にも同じ location / sensor（source token 同一）を用意する
+        db_session.add(other)
+        await db_session.flush()
+        db_session.add(MapMeta(
+            token="map-refdata-002",
+            map_set_id=ref_data["map_set_id"],
+            location=ref_data["location"],
+            version="1.3",
+            canvas_edge=[2000.0, 2000.0],
+        ))
+        db_session.add(Sensor(
+            token=make_token_mapper(other.id)(ref_data["sensor_token"]),
+            dataset_id=other.id,
+            source_token=ref_data["sensor_token"],
+            channel="CAM_FRONT",
+            modality="camera",
+        ))
+        await db_session.flush()
+
+        payload = _make_payload(ref_data["location"], ref_data["sensor_token"], suffix="two")
+        res1 = await _post_import(client, payload, ref_data["dataset_id"])
+        assert res1.status_code == 200, res1.text
+        res2 = await _post_import(client, payload, other.id)
+        assert res2.status_code == 200, res2.text
+
+        # 同じ source token が dataset ごとに別 token で入っていること
+        src = payload["scene.json"][0]["token"]
+        token1 = _db_token(ref_data["dataset_id"], src)
+        token2 = _db_token(other.id, src)
+        assert token1 != token2
+        assert (await client.get(f"/api/v1/scenes/{token1}")).status_code == 200
+        assert (await client.get(f"/api/v1/scenes/{token2}")).status_code == 200
+
 
 class TestSceneImportValidation:
-    async def _post(self, client: AsyncClient, payload: dict) -> tuple[int, list[dict]]:
-        res = await client.post("/api/v1/scenes/import", files=_to_files(payload),
-                                data={"dry_run": "false"})
+    async def _post(
+        self, client: AsyncClient, payload: dict, dataset_id: str
+    ) -> tuple[int, list[dict]]:
+        res = await _post_import(client, payload, dataset_id)
         detail = res.json().get("detail", [])
         return res.status_code, detail
 
+    async def test_unknown_dataset_id(self, client: AsyncClient, ref_data: dict[str, str]):
+        payload = _make_payload(ref_data["location"], ref_data["sensor_token"])
+        res = await _post_import(client, payload, "00000000-0000-4000-8000-00000000dead")
+        assert res.status_code == 404
+
     async def test_unknown_location(self, client: AsyncClient, ref_data: dict[str, str]):
         payload = _make_payload("no-such-location", ref_data["sensor_token"])
-        status, detail = await self._post(client, payload)
+        status, detail = await self._post(client, payload, ref_data["dataset_id"])
         assert status == 422
         assert any(d["file"] == "log.json" and "location" in d["message"] for d in detail)
 
     async def test_unknown_sensor_token(self, client: AsyncClient, ref_data: dict[str, str]):
         payload = _make_payload(ref_data["location"], "no-such-sensor")
-        status, detail = await self._post(client, payload)
+        status, detail = await self._post(client, payload, ref_data["dataset_id"])
         assert status == 422
         assert any(d["file"] == "calibrated_sensor.json" and "sensor_token" in d["message"]
                    for d in detail)
@@ -165,25 +236,24 @@ class TestSceneImportValidation:
     async def test_bad_scene_token_in_sample(self, client: AsyncClient, ref_data: dict[str, str]):
         payload = _make_payload(ref_data["location"], ref_data["sensor_token"])
         payload["sample.json"][0]["scene_token"] = "no-such-scene"
-        status, detail = await self._post(client, payload)
+        status, detail = await self._post(client, payload, ref_data["dataset_id"])
         assert status == 422
         assert any(d["file"] == "sample.json" and "scene_token" in d["message"] for d in detail)
 
     async def test_bad_sample_token_in_sample_data(self, client: AsyncClient, ref_data: dict[str, str]):
         payload = _make_payload(ref_data["location"], ref_data["sensor_token"])
         payload["sample_data.json"][0]["sample_token"] = "no-such-sample"
-        status, detail = await self._post(client, payload)
+        status, detail = await self._post(client, payload, ref_data["dataset_id"])
         assert status == 422
         assert any(d["file"] == "sample_data.json" and "sample_token" in d["message"] for d in detail)
 
     async def test_duplicate_scene_token(self, client: AsyncClient, ref_data: dict[str, str]):
         """同一ペイロードの二重インポート（ダブルクリック等）は 422 になる."""
         payload = _make_payload(ref_data["location"], ref_data["sensor_token"], suffix="dup")
-        res1 = await client.post("/api/v1/scenes/import", files=_to_files(payload),
-                                 data={"dry_run": "false"})
+        res1 = await _post_import(client, payload, ref_data["dataset_id"])
         assert res1.status_code == 200, res1.text
 
-        status, detail = await self._post(client, payload)
+        status, detail = await self._post(client, payload, ref_data["dataset_id"])
         assert status == 422
         scene_token = payload["scene.json"][0]["token"]
         assert any(d["file"] == "scene.json" and d["token"] == scene_token for d in detail)
@@ -193,7 +263,7 @@ class TestSceneImportValidation:
         files = _to_files(payload)
         files["scenes_file"] = ("scene.json", b"{ not valid json", "application/json")
         res = await client.post("/api/v1/scenes/import", files=files,
-                                data={"dry_run": "false"})
+                                data={"dry_run": "false", "dataset_id": ref_data["dataset_id"]})
         assert res.status_code == 422
         detail = res.json()["detail"]
         assert any(d["file"] == "scene.json" for d in detail)

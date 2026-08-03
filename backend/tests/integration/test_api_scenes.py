@@ -23,7 +23,7 @@ _SAMPLE2_TOKEN = "sample-inttest-002"
 # ── fixture ───────────────────────────────────────────────────────────────────
 
 @pytest.fixture
-async def scene_data(db_session: AsyncSession):
+async def scene_data(db_session: AsyncSession, dataset: dict[str, str]):
     """最小限のテストデータを DB に投入する。
 
     - Log 1件（Scene の FK 親）
@@ -34,6 +34,7 @@ async def scene_data(db_session: AsyncSession):
     """
     log = Log(
         token=_LOG_TOKEN,
+        dataset_id=dataset["dataset_id"],
         logfile="inttest.log",
         vehicle="test-vehicle-x",
         date_captured="2024-01-01",
@@ -44,6 +45,7 @@ async def scene_data(db_session: AsyncSession):
 
     scene1 = Scene(
         token=_SCENE1_TOKEN,
+        dataset_id=dataset["dataset_id"],
         log_token=_LOG_TOKEN,
         name="scene-inttest-alpha",     # 名前順ソートで先頭になるよう "alpha"
         description="Integration test scene with samples",
@@ -53,6 +55,7 @@ async def scene_data(db_session: AsyncSession):
     )
     scene2 = Scene(
         token=_SCENE2_TOKEN,
+        dataset_id=dataset["dataset_id"],
         log_token=_LOG_TOKEN,
         name="scene-inttest-beta",
         description=None,              # description が None のケース
@@ -67,6 +70,7 @@ async def scene_data(db_session: AsyncSession):
     # (to_nusc_db.py と同じパターン)
     sample1 = Sample(
         token=_SAMPLE1_TOKEN,
+        dataset_id=dataset["dataset_id"],
         scene_token=_SCENE1_TOKEN,
         timestamp=1_000_000,
         prev=None,
@@ -74,6 +78,7 @@ async def scene_data(db_session: AsyncSession):
     )
     sample2 = Sample(
         token=_SAMPLE2_TOKEN,
+        dataset_id=dataset["dataset_id"],
         scene_token=_SCENE1_TOKEN,
         timestamp=2_000_000,
         prev=None,  # 後で UPDATE

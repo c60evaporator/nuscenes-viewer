@@ -6,11 +6,35 @@ from app.dependencies import get_db
 from app.repositories.annotation import AnnotationRepository
 from app.repositories.annotation_edit import AnnotationEditRepository, InstanceEditRepository
 from app.repositories.exceptions import OptimisticLockError
+from app.repositories.scene import SceneRepository
 from app.schemas.annotation import AnnotationResponse, AnnotationUpdate, AnnotationCreate
 from app.schemas.common import PaginatedResponse
 from app.services.annotation_edit_service import create_chain_modify
 
 router = APIRouter(prefix="/annotations", tags=["annotations"])
+
+
+async def _resolve_dataset_id_by_sample(db: AsyncSession, sample_token: str) -> str:
+    """sample_token から所属データセットを解決する（新規 BBox 追加時に使用）."""
+    sample = await SceneRepository(db).get_sample_by_token(sample_token)
+    if sample is None:
+        raise HTTPException(status_code=404, detail=f"Sample not found: {sample_token}")
+    return sample.dataset_id
+
+
+async def _resolve_dataset_id_by_annotation(db: AsyncSession, token: str) -> str:
+    """アノテーション token から所属データセットを解決する.
+
+    既存 SampleAnnotation ならその dataset_id、AnnotationEdit('add') なら
+    その edit の dataset_id を返す。どちらでもなければ 404。
+    """
+    base = await AnnotationRepository(db).get_raw_by_token(token)
+    if base is not None:
+        return base.dataset_id
+    add_edit = await AnnotationEditRepository(db).get_add_by_token(token)
+    if add_edit is not None:
+        return add_edit.dataset_id
+    raise HTTPException(status_code=404, detail="Annotation not found")
 
 
 @router.get("", response_model=PaginatedResponse[AnnotationResponse])
@@ -43,8 +67,10 @@ async def update_annotation(
     data: AnnotationUpdate,
     db: AsyncSession = Depends(get_db),
 ):
+    # 編集差分（annotation_edits）に入れる dataset_id をハンドラで解決して渡す
+    dataset_id = await _resolve_dataset_id_by_annotation(db, token)
     try:
-        ann = await AnnotationRepository(db).update(token, data)
+        ann = await AnnotationRepository(db).update(token, data, dataset_id)
     except OptimisticLockError as e:
         raise HTTPException(
             status_code=409,
@@ -74,6 +100,9 @@ async def create_annotation(
     edit_repo          = AnnotationEditRepository(db)
     instance_edit_repo = InstanceEditRepository(db)
 
+    # 0. 追加先 sample から dataset_id を解決（instance_edit / add edit の両方で使う）
+    dataset_id = await _resolve_dataset_id_by_sample(db, data.sample_token)
+
     # 1. instance を準備
     if data.new_instance is not None:
         # new instanceかつcategory_token未指定はエラー
@@ -85,6 +114,7 @@ async def create_annotation(
         # new instance の場合: instance_edit を作成して instance_token を取得
         new_instance_edit = await instance_edit_repo.create(
             category_token=data.new_instance.category_token,
+            dataset_id=dataset_id,
         )
         instance_token = new_instance_edit.token
     else:
@@ -94,6 +124,7 @@ async def create_annotation(
     add_edit = await edit_repo.create_add(
         sample_token=data.sample_token,
         instance_token=instance_token,
+        dataset_id=dataset_id,
         translation=data.translation,
         rotation=data.rotation,
         size=data.size,
@@ -153,11 +184,12 @@ async def delete_annotation(
         prev_token = merged.prev
         next_token = merged.next
 
-        # delete edit を作成
+        # delete edit を作成（dataset_id は削除対象 SampleAnnotation から引き継ぐ）
         await edit_repo.create_delete(
             base_token=token,
             sample_token=base.sample_token,
             instance_token=base.instance_token,
+            dataset_id=base.dataset_id,
         )
 
         # 隣接 chain の書き換え

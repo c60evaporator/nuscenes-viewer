@@ -74,6 +74,7 @@ class AnnotationEditRepository:
         base_token: str,
         sample_token: str,
         instance_token: str,
+        dataset_id: str,
         translation: list[float] | None = None,
         rotation: list[float] | None = None,
         size: list[float] | None = None,
@@ -84,9 +85,14 @@ class AnnotationEditRepository:
         prev_cleared: bool = False,   # ← 追加
         next_cleared: bool = False,   # ← 追加
     ) -> AnnotationEdit:
-        """新規 modify edit を作成."""
+        """新規 modify edit を作成.
+
+        dataset_id は呼び出し元（サービス層 / エンドポイント）が解決して渡す。
+        リポジトリ側で DB から推論しない。
+        """
         edit = AnnotationEdit(
             token=generate_token(),
+            dataset_id=dataset_id,
             base_token=base_token,
             edit_type='modify',
             sample_token=sample_token,
@@ -110,6 +116,7 @@ class AnnotationEditRepository:
         self,
         sample_token: str,
         instance_token: str,
+        dataset_id: str,
         translation: list[float],
         rotation: list[float],
         size: list[float],
@@ -119,9 +126,13 @@ class AnnotationEditRepository:
         attribute_tokens: list[str] | None = None,
         token: str | None = None,
     ) -> AnnotationEdit:
-        """新規 add edit を作成."""
+        """新規 add edit を作成.
+
+        dataset_id は呼び出し元が解決して渡す（対象 Sample の dataset_id）。
+        """
         edit = AnnotationEdit(
             token=token or generate_token(),
+            dataset_id=dataset_id,
             base_token=None,
             edit_type='add',
             sample_token=sample_token,
@@ -144,10 +155,15 @@ class AnnotationEditRepository:
         base_token: str,
         sample_token: str,
         instance_token: str,
+        dataset_id: str,
     ) -> AnnotationEdit:
-        """新規 delete edit を作成."""
+        """新規 delete edit を作成.
+
+        dataset_id は呼び出し元が解決して渡す（削除対象 SampleAnnotation の dataset_id）。
+        """
         edit = AnnotationEdit(
             token=generate_token(),
+            dataset_id=dataset_id,
             base_token=base_token,
             edit_type='delete',
             sample_token=sample_token,
@@ -209,10 +225,16 @@ class InstanceEditRepository:
         )
         return result.scalar_one_or_none()
 
-    async def create(self, category_token: str, token: str | None = None) -> InstanceEdit:
-        """新規 InstanceEdit を作成."""
+    async def create(
+        self, category_token: str, dataset_id: str, token: str | None = None
+    ) -> InstanceEdit:
+        """新規 InstanceEdit を作成.
+
+        dataset_id は呼び出し元が解決して渡す（対象 Sample の dataset_id）。
+        """
         edit = InstanceEdit(
             token=token or generate_token(),
+            dataset_id=dataset_id,
             category_token=category_token,
             version=1,
         )

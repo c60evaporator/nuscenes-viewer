@@ -1,5 +1,7 @@
 # Import all models here so Alembic can detect them for autogenerate.
 from app.db.base import Base  # noqa: F401 — re-export for Alembic
+from app.models.map_set import MapSet as MapSet
+from app.models.dataset import Dataset as Dataset
 from app.models.scene import Log as Log, Scene as Scene, Sample as Sample
 from app.models.annotation import (
     Category as Category,
@@ -32,4 +34,7 @@ from app.models.map import (
     LaneDivider as LaneDivider,
     TrafficLight as TrafficLight,
 )
-from app.models.annotation_edit import AnnotationEdit as AnnotationEdit
+from app.models.annotation_edit import (
+    AnnotationEdit as AnnotationEdit,
+    InstanceEdit as InstanceEdit,
+)

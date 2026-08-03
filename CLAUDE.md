@@ -27,7 +27,8 @@ project-root/
 │       │   ├── to_nusc_db.py               # NuScenes本体データセットをJSONからDBに変換
 │       │   ├── schemas_mapexpansion.py     # Map expansionデータセットJSONのPydantic形式スキーマ
 │       │   ├── to_map_db.py                # Map expansionデータセットをJSONからDBに変換
-│       │   └── to_mapexpansion.py          # Map expansionデータセットをDBからJSONに変換
+│       │   ├── to_mapexpansion.py          # Map expansionデータセットをDBからJSONに変換
+│       │   └── tokens.py                   # token名前空間化（uuid5）ユーティリティ
 │       ├── core/
 │       │   ├── config.py                   # 環境変数・設定（Pydantic Settings）
 │       │   └── logging.py                  # ロギング設定
@@ -37,6 +38,8 @@ project-root/
 │       │   └── poitgis.py                  # PostGIS初期化・拡張確認（ファイル名は typo だが変更禁止）
 │       ├── models/                         # ★手動作成・変更禁止ゾーン。SQLAlchemy ORMモデル（唯一の正）
 │       │   ├── __init__.py                 # Alembicがモデルを検出できるよう全importを記載
+│       │   ├── dataset.py                  # Dataset（データセット単位。map_set_idでマップを参照）
+│       │   ├── map_set.py                  # MapSet（マップ一式の単位。複数datasetで共有）
 │       │   ├── scene.py                    # Scene, Sample
 │       │   ├── annotation.py               # SampleAnnotation, Instance, Category
 │       │   ├── sensor.py                   # Sensor, CalibratedSensor, EgoPose
@@ -58,6 +61,7 @@ project-root/
 │       │   ├── scene.py                    # シーン・サンプル関連サービス
 │       │   └── sensor.py                   # センサーデータ配信サービス
 │       ├── repositories/                   # DBアクセスの抽象化（クエリの責務）
+│       │   ├── dataset.py                  # DatasetRepository, MapSetRepository（作成・削除含む）
 │       │   ├── scene.py                    # SceneRepository
 │       │   ├── annotation.py               # AnnotationRepository
 │       │   ├── sensor.py                   # SensorRepository
@@ -97,6 +101,19 @@ project-root/
 - **カラム追加・変更は必ずmodels/を先に修正してから伝播させる**
 - モデル変更時はAlembicマイグレーションも同時に生成すること
 - 実際のデータ構造は`./data/nuscenes`フォルダのシンボリックリンク先のデータセットも参照する
+
+### 複数データセット対応（datasets / map_sets）
+- データ系の全テーブルは `dataset_id`（FK → datasets, CASCADE）、マップ系の全テーブルは
+  `map_set_id`（FK → map_sets, CASCADE）を持つ。どちらも **NOT NULL・server_default なし**
+  → 書き込み経路（サービス層 / エンドポイント / インポート）が必ず明示的に値を決める
+- `datasets.map_set_id`（RESTRICT）でデータセットが使うマップ一式を指す。
+  trainval と mini のように同じマップを使うデータセットは同一 map_set を共有し、複製しない
+- インポート時に token を `uuid5(dataset_id または map_set_id, 元token)` で名前空間化し、
+  元 token は各テーブルの `source_token` に保存する（mini と trainval の token 衝突対策）。
+  変換の実装は `app/json_conversion/tokens.py` の `make_token_mapper` のみを使う
+- POST /scenes/import に渡す JSON の token は常に「元データセットの token（source 空間）」。
+  DB の既存行を指す参照（calibrated_sensor.sensor_token 等）も同じ規則で変換して解決する
+- リポジトリは dataset_id を自力で推論しない（引数で受け取る）
 
 ## Frontend
 - 描画:      Deck.gl 9.x
@@ -222,6 +239,21 @@ GET /api/v1/scenes?limit=50&offset=0
 make dev      # docker compose up --build
 make migrate  # alembic upgrade head
 make test     # pytest + vitest
+```
+
+### データ投入コマンド
+マップ（map_set）を先に作り、データセットからそれを参照する。
+```bash
+# 1) Map expansion を map_set として投入（4ロケーション）
+docker compose run --rm api python scripts/import_nuscenes_map.py \
+  --map-set-name nuscenes-map-v1.3 --map-set-version 1.3
+
+# 2) NuScenes 本体を dataset として投入（マップは投入せず map_set を参照するだけ）
+docker compose run --rm api python scripts/import_nuscenes.py \
+  --dataset-name nuscenes-trainval --dataset-version v1.0-trainval \
+  --map-set-name nuscenes-map-v1.3
+
+# 同名が既にある場合は --overwrite で削除→再投入（配下データも消える）
 ```
 
 ## 実装上の制約

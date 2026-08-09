@@ -31,7 +31,7 @@ export default function SceneViewer({ sceneToken, location, allSceneTokens, onSc
       centerPoint={null}
       fitToMap={true}
       backgroundEgoPoseGroups={bgGroups.map((g) => g.poses)}
-      waypointSizePx={WAYPOINTS.SCENE_WAYPOINT_SIZE}
+      waypointSizePx={WAYPOINTS.SIZES.scene}
       onBackgroundGroupClick={
         onSceneClick
           ? (i) => { if (bgGroups[i]) onSceneClick(bgGroups[i].token) }

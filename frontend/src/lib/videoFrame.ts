@@ -417,7 +417,7 @@ function drawEgoPoseCell(
   // transform の縮小分を dotRadiusPx で補正して見た目サイズを維持する
   drawEgoPoses(
     ctx, mfc.egoPoses, sampleIndex, displaySize, makeMapProjection(meta, []),
-    false, WAYPOINTS.SAMPLE_WAYPOINT_SIZE / cellScale,
+    false, WAYPOINTS.SIZES.sample / cellScale,
   )
   ctx.restore()
 }

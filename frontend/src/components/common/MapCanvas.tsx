@@ -14,7 +14,7 @@ interface MapCanvasProps {
   centerPoint?:   [number, number] | null  // センタリングしたいメートル座標 [x, y]
   backgroundEgoPoseGroups?: EgoPosePoint[][] // 背景として薄く表示するシーングループ
   onBackgroundGroupClick?: (groupIndex: number) => void // 背景グループの Waypoint クリック時（省略時は非インタラクティブ）
-  waypointSizePx?: number                  // 前景 Waypoint の点半径px（幅3000px基準。デフォルト: sample_waypoint_size）
+  waypointSizePx?: number                  // 前景 Waypoint の点半径px（幅3000px基準。デフォルト: waypoints.sizes.sample）
   fitToMap?: boolean                       // true → 初期ズームを地図全体表示に固定
   className?:     string
 }
@@ -28,7 +28,7 @@ export default function MapCanvas({
   centerPoint,
   backgroundEgoPoseGroups,
   onBackgroundGroupClick,
-  waypointSizePx = WAYPOINTS.SAMPLE_WAYPOINT_SIZE,
+  waypointSizePx = WAYPOINTS.SIZES.sample,
   fitToMap      = false,
   className,
 }: MapCanvasProps) {
@@ -223,7 +223,7 @@ export default function MapCanvas({
     const canvasY = (e.clientY - rect.top  - offset.y) / zoom
     // 画面上で約8pxのクリック許容（背景ドット半径より少し大きめを下限に）
     const sizeScale   = displaySize[0] / 3000
-    const hitRadiusPx = Math.max(8 / zoom, (WAYPOINTS.SCENE_WAYPOINT_SIZE + 1) * sizeScale)
+    const hitRadiusPx = Math.max(8 / zoom, (WAYPOINTS.SIZES.scene + 1) * sizeScale)
     return hitTestEgoPoseGroups(
       backgroundEgoPoseGroups,
       [canvasX, canvasY],

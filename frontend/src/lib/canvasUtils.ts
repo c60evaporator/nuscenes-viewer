@@ -32,7 +32,7 @@ export function drawEgoPoses(
   displaySize: [number, number],
   project:     MapProjection,
   showStartEnd: boolean = true,
-  dotRadiusPx: number   = WAYPOINTS.SAMPLE_WAYPOINT_SIZE,  // 通常点の半径px（幅3000px基準）。強調点は2倍、Start/Endは1.5倍
+  dotRadiusPx: number   = WAYPOINTS.SIZES.sample,  // 通常点の半径px（幅3000px基準）。強調点は2倍、Start/Endは1.5倍
 ): void {
   if (poses.length === 0) return
 
@@ -126,7 +126,7 @@ export function drawEgoPosesBackground(
   poseGroups:  EgoPosePoint[][],
   displaySize: [number, number],
   project:     MapProjection,
-  dotRadiusPx: number = WAYPOINTS.SCENE_WAYPOINT_SIZE,  // 点の半径px（幅3000px基準）
+  dotRadiusPx: number = WAYPOINTS.SIZES.scene,  // 点の半径px（幅3000px基準）
 ): void {
   if (poseGroups.length === 0) return
 

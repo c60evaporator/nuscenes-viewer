@@ -2,6 +2,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { drawEgoPoses, drawEgoPosesBackground, drawBBox2D, drawCameraBBoxes, sensorToBevPixel, bevPixelToSensor, hitTestEgoPoseGroups } from '@/lib/canvasUtils'
 import type { BevViewParams } from '@/lib/canvasUtils'
 import { egoPoseToPixel, makeMapProjection } from '@/lib/coordinateUtils'
+import type { MapMeta } from '@/types/map'
+
+/** テスト用 MapMeta（singapore-onenorth 相当） */
+const LOC: MapMeta = {
+  token:       'map-test-token',
+  location:    'singapore-onenorth',
+  version:     '1.3',
+  canvas_edge: [1585.6, 2025.0],
+  origin_lat:  1.2882100888758645,
+  origin_lon:  103.78475189208984,
+}
 import type { EgoPosePoint } from '@/types/sensor'
 import type { Annotation } from '@/types/annotation'
 
@@ -44,7 +55,6 @@ describe('drawEgoPoses', () => {
   beforeEach(() => { ctx = makeCtx() })
 
   const DISP: [number, number] = [1000, 1000]
-  const LOC = 'singapore-onenorth'
   const PROJ = makeMapProjection(LOC, [])
 
   it('does nothing when poses array is empty', () => {
@@ -110,7 +120,6 @@ describe('drawEgoPosesBackground', () => {
   beforeEach(() => { ctx = makeCtx() })
 
   const DISP: [number, number] = [3000, 3000]  // sizeScale = 1
-  const LOC = 'singapore-onenorth'
   const PROJ = makeMapProjection(LOC, [])
 
   it('does nothing when groups are empty', () => {
@@ -141,7 +150,6 @@ describe('drawEgoPosesBackground', () => {
 
 describe('hitTestEgoPoseGroups', () => {
   const DISP: [number, number] = [1000, 1000]
-  const LOC = 'singapore-onenorth'
   const PROJ = makeMapProjection(LOC, [])
 
   // メートル座標 → canvas ピクセル（テスト内でクリック位置を組み立てる用）

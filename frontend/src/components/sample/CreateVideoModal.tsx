@@ -17,6 +17,7 @@ import {
 import { Progress } from '@/components/ui/progress'
 import { Button } from '@/components/ui/button'
 import { useVideoBuilder } from '@/hooks/useVideoBuilder'
+import { useMapByLocation } from '@/api/maps'
 import { VIDEO_CHANNEL_ORDER } from '@/lib/videoFrame'
 import type { CalibratedSensor, EgoPosePoint } from '@/types/sensor'
 import type { Sample } from '@/types/scene'
@@ -50,6 +51,8 @@ export default function CreateVideoModal({
 }: CreateVideoModalProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const { state, start, cancel, reset } = useVideoBuilder(canvasRef)
+  // basemap 上への描画に canvas_edge が要る（純ライブラリの videoFrame には渡す形で供給）
+  const { data: mapMeta } = useMapByLocation(location)
 
   const [selectedChannels, setSelectedChannels] = useState<Set<string>>(
     () => new Set(VIDEO_CHANNEL_ORDER),
@@ -85,6 +88,7 @@ export default function CreateVideoModal({
       calibSensorMap,
       egoPoses,
       location,
+      mapMeta: mapMeta ?? null,
     })
   }
 

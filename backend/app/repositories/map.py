@@ -77,6 +77,19 @@ class MapRepository:
         )
         return result.scalar_one_or_none() is not None
 
+    async def get_basemap_path(self, map_set_id: str, location: str) -> str | None:
+        """指定 map_set / location の basemap 画像パス（未登録なら None）.
+
+        map_meta 行自体が無い場合も None を返すため、呼び出し側は
+        has_location() と組み合わせて「マップ未登録」と「basemap 未登録」を区別する。
+        """
+        return await self.db.scalar(
+            select(MapMeta.basemap_path).where(
+                MapMeta.map_set_id == map_set_id,
+                MapMeta.location == location,
+            ).limit(1)
+        )
+
     # ── Layer Features ────────────────────────────────────────────────────────
 
     async def get_layer_features(

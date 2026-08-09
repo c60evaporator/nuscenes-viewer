@@ -8,7 +8,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useLogs } from '@/api/logs'
-import { useDatasets, useCurrentDataset } from '@/api/datasets'
+import { useDatasets, useHasMapSet } from '@/api/datasets'
 import { basemapQueryOptions } from '@/api/maps'
 import { useViewerStore } from '@/store/viewerStore'
 import { useNavigationStore } from '@/store/navigationStore'
@@ -52,7 +52,8 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
   const queryClient        = useQueryClient()
   const { data: logsData } = useLogs({ limit: 500 })
   const { data: datasetsData } = useDatasets()
-  const currentDataset     = useCurrentDataset()
+  // null = まだ判定できない（データセット未選択 / 一覧ロード中）
+  const hasMapSet          = useHasMapSet()
   const currentDatasetId   = useViewerStore(s => s.currentDatasetId)
   const setDataset         = useViewerStore(s => s.setDataset)
   const currentMapLocation = useViewerStore(s => s.currentMapLocation)
@@ -60,8 +61,9 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
   const unlock             = useNavigationStore(s => s.unlock)
 
   const datasets = useMemo(() => datasetsData?.items ?? [], [datasetsData])
-  // マップ未紐付けデータセットでは Map / Sample&Map が使えない
-  const hasMapSet = currentDataset ? currentDataset.map_set_id !== null : false
+  // マップ未紐付けが確定したときだけ Map / Sample&Map を無効化する
+  // （null = ロード中に一瞬 disabled になるのを避ける）
+  const noMapSet = hasMapSet === false
 
   // location は logs の属性であり map_set の有無とは独立（マップなしでも選択できる）
   const locations = useMemo(
@@ -93,10 +95,19 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
 
   // マップなしデータセットに切り替わったら Map 系タブから離脱する
   useEffect(() => {
-    if (currentDataset && !hasMapSet && MAP_TABS.includes(activeTab)) {
+    if (noMapSet && MAP_TABS.includes(activeTab)) {
       onTabChange('scene')
     }
-  }, [currentDataset, hasMapSet, activeTab, onTabChange])
+  }, [noMapSet, activeTab, onTabChange])
+
+  const handleDatasetChange = useCallback((datasetId: string) => {
+    setDataset(datasetId)
+    // 画面遷移ロック（Scene→Sample 等）は前データセットの token を握っているため必ず解除する
+    unlock()
+    // 安全網: queryKey に datasetId を入れ忘れた経路があっても
+    // 前データセットのキャッシュが表示されないようにする（datasets 一覧だけは残す）
+    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'datasets' })
+  }, [setDataset, unlock, queryClient])
 
   const handleTabChange = (tab: TabId) => {
     unlock()
@@ -109,7 +120,7 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
       <div className="flex-shrink-0 w-48">
         <Select
           value={currentDatasetId ?? ''}
-          onValueChange={(id) => setDataset(id)}
+          onValueChange={handleDatasetChange}
         >
           <SelectTrigger className="h-8 text-xs bg-gray-800 border-gray-600 text-white">
             <SelectValue placeholder="Dataset" />
@@ -146,7 +157,7 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
       {/* タブ */}
       <nav className="flex items-center gap-1">
         {TABS.map(({ id, label, Icon }) => {
-          const disabled = MAP_TABS.includes(id) && !hasMapSet
+          const disabled = MAP_TABS.includes(id) && noMapSet
           const isActive = activeTab === id
           const color    = disabled ? DISABLED_COLOR : isActive ? ACTIVE_COLOR : INACTIVE_COLOR
           return (

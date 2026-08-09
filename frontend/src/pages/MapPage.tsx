@@ -35,12 +35,22 @@ function MapMetaInfo({ version, canvasEdge }: { version?: string; canvasEdge?: n
 }
 
 export default function MapPage({ activeTab, onTabChange }: MapPageProps) {
+  const currentDatasetId   = useViewerStore((s) => s.currentDatasetId)
   const currentMapLocation = useViewerStore((s) => s.currentMapLocation)
   const { data: mapMeta } = useMapByLocation(currentMapLocation)
   const mapNotice = useMapUnavailableNotice(currentMapLocation)
 
   const [selectedFeature, setSelectedFeature] = useState<GeoJSONMapFeature | null>(null)
   const [selectedLayer,   setSelectedLayer]   = useState<MapLayer | null>(null)
+
+  // データセット変更時にリセット（派生 state）。選択中フィーチャーは
+  // 前データセットの map_set 由来なので必ず捨てる
+  const [prevDatasetId, setPrevDatasetId] = useState(currentDatasetId)
+  if (prevDatasetId !== currentDatasetId) {
+    setPrevDatasetId(currentDatasetId)
+    setSelectedFeature(null)
+    setSelectedLayer(null)
+  }
 
   const handleFeatureClick = (feature: GeoJSONMapFeature, layer: MapLayer) => {
     setSelectedFeature(feature)
@@ -77,6 +87,7 @@ export default function MapPage({ activeTab, onTabChange }: MapPageProps) {
         <MapViewer
           mapToken={mapMeta?.token ?? null}
           location={currentMapLocation}
+          mapMeta={mapMeta ?? null}
           onFeatureClick={handleFeatureClick}
           selectedFeature={selectedFeature}
           selectedLayer={selectedLayer}

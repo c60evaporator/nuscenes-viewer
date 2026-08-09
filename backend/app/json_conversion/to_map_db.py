@@ -29,6 +29,7 @@ from app.json_conversion.schemas_mapexpansion import (
     Polygon as PolygonS,
 )
 from app.json_conversion.tokens import TokenMapper, make_token_mapper, map_token_list
+from app.lib.basemap import resolve_basemap_path
 from app.models.map import (
     MapMeta,
     MapPolygon,
@@ -146,8 +147,11 @@ async def _import_map_meta(
     map_set_id: str,
     mapper: TokenMapper,
     db: AsyncSession,
+    data_root: str,
 ) -> None:
     # map_meta は JSON に token を持たないため、location から生成する（source_token なし）
+    # basemap_path は GET /maps/{location}/basemap の配信元。map expansion JSON には
+    # 含まれないため、データルートを探索して解決する（見つからなければ NULL のまま）
     row = {
         "token": mapper(f"map-meta:{location}"),
         "map_set_id": map_set_id,
@@ -155,7 +159,7 @@ async def _import_map_meta(
         "location": location,
         "version": data.version,
         "canvas_edge": list(data.canvas_edge),
-        "basemap_path": None,
+        "basemap_path": resolve_basemap_path(data_root, location),
     }
     n = await _upsert_ignore(db, MapMeta, [row])
     logger.info("[%s] map_meta: %d inserted", location, n)
@@ -690,7 +694,7 @@ async def import_map(
 
     async with AsyncSessionLocal() as db:
         try:
-            await _import_map_meta(data, location, map_set_id, mapper, db)
+            await _import_map_meta(data, location, map_set_id, mapper, db, data_root)
 
             # map_polygons / map_lines はFK依存なし → 順次挿入（geomキャッシュ取得）
             geom_cache = await _import_map_polygons(data, location, map_set_id, mapper, node_map, db)

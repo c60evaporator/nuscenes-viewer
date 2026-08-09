@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePointCloud } from '@/api/sensorData'
-import { useBasemap } from '@/api/maps'
+import { useBasemap, useMapByLocation } from '@/api/maps'
 import { drawPointCloud, drawBBox2D, drawArrow2D, sensorToBevPixel, type BevViewParams } from '@/lib/canvasUtils'
-import { bboxCornersToGlobal, globalToSensor, globalToMapPixel, NUSCENES_MAP_META } from '@/lib/coordinateUtils'
+import { bboxCornersToGlobal, globalToSensor, globalToMapPixel, BASEMAP_RESOLUTION_M_PER_PX } from '@/lib/coordinateUtils'
 import { ANNOTATION } from '@/config/settings'
 import { getBBoxFrontCenter, getBBoxArrowTip } from '@/lib/bboxArrowGeometry'
 import EditingBBoxLayer from './EditingBBoxLayer'
@@ -85,7 +85,9 @@ export default function PointCloudCanvas({
   }), [canvasSize, zoom, panOffset, axesLimitMeters])
 
   const { data, isLoading, isError } = usePointCloud(sampleDataToken, refSensorToken)
-  const { data: bitmap } = useBasemap(location ?? null)
+  const { data: bitmap }  = useBasemap(location ?? null)
+  // basemap の下敷き描画には canvas_edge（GET /maps 由来）が要る
+  const { data: mapMeta } = useMapByLocation(location ?? null)
 
   // ホイールズーム（passive: false でスクロール防止）
   // innerContainerRef にリスナーを付けることで、Konva Stageが上に乗っていても
@@ -140,9 +142,9 @@ export default function PointCloudCanvas({
 
     // basemap 切り出し・回転描画（devkit の render_ego_centric_map() 相当）
     if (bitmap && egoPose && location) {
-      const meta = NUSCENES_MAP_META[location]
+      const meta = mapMeta ?? null
       if (meta) {
-        const { resolution } = meta
+        const resolution = BASEMAP_RESOLUTION_M_PER_PX
         const axesLimitPx = axesLimitMeters / resolution
 
         // yaw を先に計算（パン補正とクロップ中心調整に使用）
@@ -157,7 +159,7 @@ export default function PointCloudCanvas({
         const world_dy = panOffset.x * sinYaw + panOffset.y * cosYaw  // north 方向
 
         const centerPixel = globalToMapPixel(
-          egoPose.translation[0], egoPose.translation[1], location,
+          egoPose.translation[0], egoPose.translation[1], meta,
         )
         if (centerPixel) {
           const [cx_map, cy_map] = centerPixel
@@ -169,8 +171,8 @@ export default function PointCloudCanvas({
           const adj_cy = cy_map + world_dx / resolution   // ← world_dx で南北を制御（符号+）
 
           // bitmap はリサイズ済みの可能性があるためスケール係数を計算
-          const origW  = meta.canvasEdge[0] / resolution
-          const origH  = meta.canvasEdge[1] / resolution
+          const origW  = meta.canvas_edge[0] / resolution
+          const origH  = meta.canvas_edge[1] / resolution
           const scaleX = bitmap.width  / origW
           const scaleY = bitmap.height / origH
 
@@ -259,7 +261,7 @@ export default function PointCloudCanvas({
     }
     ctx.restore()  // 点群、BBox 描画後に restore して点群描画の座標系を元に戻す
     bboxRectsRef.current = newBBoxRects
-  }, [data, bitmap, annotations, egoPose, lidarCalibSensor, highlightInstanceToken, editingInstanceToken, location, pointSize, viewParams, panOffset.x, panOffset.y, zoom])
+  }, [data, bitmap, mapMeta, annotations, egoPose, lidarCalibSensor, highlightInstanceToken, editingInstanceToken, location, pointSize, viewParams, panOffset.x, panOffset.y, zoom])
 
   const hitTestBBox = useCallback((screenX: number, screenY: number): string | null => {
     const canvas = canvasRef.current

@@ -11,21 +11,16 @@ location="test-boston-seaport" を使うことで実際の NuScenes データと
 未実装エンドポイント（スキップ）:
   GET /api/v1/maps/{token}/layers — エンドポイント未実装のため全テストをスキップ
 """
+import pytest
 from httpx import AsyncClient
 
 from app.models.map import MapMeta
 
-from tests.conftest import _TEST_DATASET_ID
+from tests.conftest import _TEST_DATASET_ID, api_url as _url
 
 
 _MAP_META_TOKEN = "map-maptest-001"
 _MAP_LOCATION = "test-boston-seaport"
-
-
-def _url(path: str, dataset_id: str = _TEST_DATASET_ID) -> str:
-    """maps 系は dataset_id 必須。テストからは常にこのヘルパー経由で組み立てる。"""
-    sep = "&" if "?" in path else "?"
-    return f"{path}{sep}dataset_id={dataset_id}"
 
 _VALID_GEOMETRY_TYPES = {"Point", "LineString", "Polygon", "MultiPolygon",
                           "MultiPoint", "MultiLineString", "GeometryCollection"}
@@ -293,3 +288,48 @@ async def test_get_map_by_token_scoped_to_map_set(client: AsyncClient, map_meta:
     resp = await client.get(_url(f"/api/v1/maps/{_MAP_META_TOKEN}"))
     assert resp.status_code == 200
     assert resp.json()["token"] == _MAP_META_TOKEN
+
+
+# ── basemap_path（DB 由来）と GPS 原点 ────────────────────────────────────────
+
+async def test_basemap_404_when_basemap_path_is_null(
+    client: AsyncClient, map_meta: MapMeta,
+):
+    """map_meta はあるが basemap_path が NULL なら専用メッセージで 404。"""
+    # conftest の map_meta fixture は basemap_path を設定していない
+    resp = await client.get(_url(f"/api/v1/maps/{_MAP_LOCATION}/basemap"))
+    assert resp.status_code == 404
+    assert "basemap" in resp.json()["detail"]
+
+
+async def test_basemap_rejects_path_traversal_from_db(
+    client: AsyncClient, db_session, map_meta: MapMeta,
+):
+    """DB 由来のパスであってもデータルート外を指していれば配信しない。"""
+    map_meta.basemap_path = "../../etc/passwd"
+    await db_session.flush()
+
+    resp = await client.get(_url(f"/api/v1/maps/{_MAP_LOCATION}/basemap"))
+    assert resp.status_code == 404
+
+
+async def test_map_meta_includes_gps_origin(client: AsyncClient, db_session, map_meta: MapMeta):
+    """settings.yml の map_origins にある location では origin_lat / lon が入る。"""
+    map_meta.location = "boston-seaport"
+    await db_session.flush()
+
+    resp = await client.get(_url("/api/v1/maps?limit=500"))
+    assert resp.status_code == 200
+    item = next(m for m in resp.json()["items"] if m["token"] == _MAP_META_TOKEN)
+    assert item["origin_lat"] == pytest.approx(42.336849169438615)
+    assert item["origin_lon"] == pytest.approx(-71.05785369873047)
+
+
+async def test_map_meta_gps_origin_null_for_unknown_location(
+    client: AsyncClient, map_meta: MapMeta,
+):
+    """settings.yml に無い location（テスト用の独自 location）では null。"""
+    resp = await client.get(_url("/api/v1/maps?limit=500"))
+    item = next(m for m in resp.json()["items"] if m["token"] == _MAP_META_TOKEN)
+    assert item["origin_lat"] is None
+    assert item["origin_lon"] is None

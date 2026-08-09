@@ -1,5 +1,11 @@
+import { apiUrl } from './client'
+
 /**
  * nuScenes 形式エクスポートの ZIP をブラウザでダウンロードする.
+ *
+ * エクスポートは選択中データセットに閉じる（複数データセットを混ぜた ZIP は
+ * devkit で読めないため）。ZIP バイナリなので apiFetch は通せないが、
+ * dataset_id の付与は apiUrl に任せる。
  *
  * @param sceneToken null なら全シーン, 指定なら単一シーン
  * @returns warningCount: バックエンドで検出された整合性警告数 (WARNINGS.txt 内に詳細)
@@ -8,10 +14,10 @@ export async function downloadNuscenesExport(
     sceneToken: string | null
 ): Promise<{ warningCount: number }> {
     const path = sceneToken !== null
-        ? `/api/v1/export/nuscenes/${sceneToken}`
-        : `/api/v1/export/nuscenes`
+        ? `/export/nuscenes/${sceneToken}`
+        : `/export/nuscenes`
 
-    const res = await fetch(path)
+    const res = await fetch(apiUrl(path))
     if (!res.ok) {
         const text = await res.text().catch(() => '')
         throw new Error(`Export failed: ${res.status} ${text}`)

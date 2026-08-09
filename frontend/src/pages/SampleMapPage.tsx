@@ -30,6 +30,7 @@ const DEFAULT_CHANNEL = 'CAM_FRONT'
 
 export default function SampleMapPage({ activeTab, onTabChange }: SampleMapPageProps) {
   const currentMapLocation = useViewerStore((s) => s.currentMapLocation)
+  const currentDatasetId   = useViewerStore((s) => s.currentDatasetId)
   const currentSampleToken = useViewerStore((s) => s.currentSampleToken)
   const setSample          = useViewerStore((s) => s.setSample)
   const lockedSceneToken   = useNavigationStore((s) => s.lockedSceneToken)
@@ -53,6 +54,19 @@ export default function SampleMapPage({ activeTab, onTabChange }: SampleMapPageP
       .filter((s) => locationLogTokens.has(s.log_token))
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [scenesData, locationLogTokens])
+
+  // データセット変更時にリセット（派生 state）
+  // 前データセットの scene/sample token とフィーチャーは新データセットに存在しないため、
+  // ロックの有無に関わらず必ずリセットする
+  const [prevDatasetId, setPrevDatasetId] = useState(currentDatasetId)
+  if (prevDatasetId !== currentDatasetId) {
+    setPrevDatasetId(currentDatasetId)
+    setSelectedSceneToken(null)
+    setSelectedChannel(DEFAULT_CHANNEL)
+    setSelectedFeature(null)
+    setSelectedLayer(null)
+    setSample(null)
+  }
 
   // 初期 Scene の設定（派生 state）
   const sceneInitKey = `${lockedSceneToken ?? ''}-${locationScenes.map((s) => s.token).join(',')}`
@@ -172,6 +186,7 @@ export default function SampleMapPage({ activeTab, onTabChange }: SampleMapPageP
           egoPose={currentEgoPose}
           mapToken={mapMeta?.token ?? null}
           location={currentMapLocation}
+          mapMeta={mapMeta ?? null}
           onFeatureClick={handleFeatureClick}
           selectedFeature={selectedFeature}
           selectedLayer={selectedLayer}

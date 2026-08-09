@@ -1,38 +1,46 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from './client'
+import { useViewerStore } from '@/store/viewerStore'
 import type { Annotation, Attribute, Visibility } from '../types/annotation'
 import type { PaginatedResponse } from '../types/common'
 
 export function useAnnotations(params?: { limit?: number; offset?: number }) {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
   const limit  = params?.limit  ?? 50
   const offset = params?.offset ?? 0
   return useQuery({
-    queryKey: ['annotations', limit, offset],
+    queryKey: ['annotations', datasetId, limit, offset],
     queryFn:  () =>
       apiFetch<PaginatedResponse<Annotation>>(`/annotations?limit=${limit}&offset=${offset}`),
+    enabled:  !!datasetId,
   })
 }
 
 export function useAnnotation(token: string | null) {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
   return useQuery({
-    queryKey: ['annotation', token],
+    queryKey: ['annotation', datasetId, token],
     queryFn:  () => apiFetch<Annotation>(`/annotations/${token}`),
-    enabled:  !!token,
+    enabled:  !!token && !!datasetId,
   })
 }
 
 export function useVisibilities() {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
   return useQuery({
-    queryKey: ['visibilities'],
+    queryKey: ['visibilities', datasetId],
     queryFn:  () => apiFetch<Visibility[]>('/visibilities'),
+    enabled:  !!datasetId,
     staleTime: Infinity,
   })
 }
 
 export function useAttributes() {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
   return useQuery({
-    queryKey: ['attributes'],
+    queryKey: ['attributes', datasetId],
     queryFn:  () => apiFetch<Attribute[]>('/attributes'),
+    enabled:  !!datasetId,
     staleTime: Infinity,
   })
 }
@@ -49,6 +57,7 @@ export interface UpdateAnnotationBody {
 
 export function useUpdateAnnotation() {
   const queryClient = useQueryClient()
+  const datasetId   = useViewerStore((s) => s.currentDatasetId)
   return useMutation({
     mutationFn: ({ token, body }: { token: string; body: UpdateAnnotationBody }) =>
       apiFetch<Annotation>(`/annotations/${token}`, {
@@ -56,11 +65,11 @@ export function useUpdateAnnotation() {
         body:   JSON.stringify(body),
       }),
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['annotation', data.token] })
+      queryClient.invalidateQueries({ queryKey: ['annotation', datasetId, data.token] })
       queryClient.invalidateQueries({ queryKey: ['annotations'] })
-      queryClient.invalidateQueries({ queryKey: ['sample-annotations', data.sample_token] })
-      queryClient.invalidateQueries({ queryKey: ['instance-annotations', data.instance_token] })
-      queryClient.invalidateQueries({ queryKey: ['sample-instances', data.sample_token] })
+      queryClient.invalidateQueries({ queryKey: ['sample-annotations', datasetId, data.sample_token] })
+      queryClient.invalidateQueries({ queryKey: ['instance-annotations', datasetId, data.instance_token] })
+      queryClient.invalidateQueries({ queryKey: ['sample-instances', datasetId, data.sample_token] })
     },
   })
 }
@@ -81,6 +90,7 @@ export interface CreateAnnotationBody {
 
 export function useCreateAnnotation() {
   const queryClient = useQueryClient()
+  const datasetId   = useViewerStore((s) => s.currentDatasetId)
   return useMutation({
     mutationFn: (body: CreateAnnotationBody) =>
       apiFetch<Annotation>('/annotations', {
@@ -89,9 +99,9 @@ export function useCreateAnnotation() {
       }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['annotations'] })
-      queryClient.invalidateQueries({ queryKey: ['sample-annotations', data.sample_token] })
-      queryClient.invalidateQueries({ queryKey: ['instance-annotations', data.instance_token] })
-      queryClient.invalidateQueries({ queryKey: ['sample-instances', data.sample_token] })
+      queryClient.invalidateQueries({ queryKey: ['sample-annotations', datasetId, data.sample_token] })
+      queryClient.invalidateQueries({ queryKey: ['instance-annotations', datasetId, data.instance_token] })
+      queryClient.invalidateQueries({ queryKey: ['sample-instances', datasetId, data.sample_token] })
       queryClient.invalidateQueries({ queryKey: ['instances'] })
     },
   })
@@ -106,15 +116,16 @@ export interface DeleteAnnotationVariables {
 
 export function useDeleteAnnotation() {
   const queryClient = useQueryClient()
+  const datasetId   = useViewerStore((s) => s.currentDatasetId)
   return useMutation({
     mutationFn: ({ token }: DeleteAnnotationVariables) =>
       apiFetch<void>(`/annotations/${token}`, { method: 'DELETE' }),
     onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['annotation', variables.token] })
+      queryClient.invalidateQueries({ queryKey: ['annotation', datasetId, variables.token] })
       queryClient.invalidateQueries({ queryKey: ['annotations'] })
-      queryClient.invalidateQueries({ queryKey: ['sample-annotations', variables.sample_token] })
-      queryClient.invalidateQueries({ queryKey: ['instance-annotations', variables.instance_token] })
-      queryClient.invalidateQueries({ queryKey: ['sample-instances', variables.sample_token] })
+      queryClient.invalidateQueries({ queryKey: ['sample-annotations', datasetId, variables.sample_token] })
+      queryClient.invalidateQueries({ queryKey: ['instance-annotations', datasetId, variables.instance_token] })
+      queryClient.invalidateQueries({ queryKey: ['sample-instances', datasetId, variables.sample_token] })
       queryClient.invalidateQueries({ queryKey: ['instances'] })
     },
   })

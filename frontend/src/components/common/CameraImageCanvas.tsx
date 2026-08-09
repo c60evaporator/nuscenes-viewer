@@ -9,7 +9,7 @@ import { LAYER_COLORS } from '@/layers/MapAnnotationLayers'
 import { MAP_PROJECTION, ANNOTATION } from '@/config/settings'
 import type { Annotation } from '@/types/annotation'
 import type { CalibratedSensor } from '@/types/sensor'
-import type { GeoJSONFeatureCollection, GeoJSONMapFeature, MapLayer } from '@/types/map'
+import type { GeoJSONFeatureCollection, GeoJSONMapFeature, MapLayer, MapMeta } from '@/types/map'
 import EditingBBoxCameraLayer from './EditingBBoxCameraLayer'
 
 // ── マップフィーチャー ヒットテスト ────────────────────────────────────────────
@@ -67,6 +67,8 @@ interface CameraImageCanvasProps {
   selectedFeature?: GeoJSONMapFeature | null
   mapLayerData?:    { layer: MapLayer; collection: GeoJSONFeatureCollection }[]
   location?:        string | null
+  // Map オーバーレイ（mapLayerData）の投影に必要な GPS 原点。省略時は投影しない
+  mapMeta?:         MapMeta | null
   className?:       string
 }
 
@@ -146,7 +148,7 @@ function drawMapFeatureOnCanvas(
   ctx:         CanvasRenderingContext2D,
   geom:        { type: string; coordinates: unknown },
   color:       RGBA,
-  location:    string,
+  mapMeta:     MapMeta,
   egoPose:     { translation: number[]; rotation: number[] },
   calibSensor: { translation: number[]; rotation: number[] },
   intrinsic:   number[][],
@@ -157,7 +159,7 @@ function drawMapFeatureOnCanvas(
   outRegions?: ProjectedRegion[],
 ): void {
   const project = (coords: [number, number][], isPolygonRing = false): [number, number][] | null => {
-    const proj = projectMapCoordsToCamera(coords, location, egoPose, calibSensor, intrinsic, imageSize, MAP_PROJECTION.MAX_DISTANCE_M, isPolygonRing)
+    const proj = projectMapCoordsToCamera(coords, mapMeta, egoPose, calibSensor, intrinsic, imageSize, MAP_PROJECTION.MAX_DISTANCE_M, isPolygonRing)
     if (!proj) return null
     return proj.map(([u, v]) => [u * scaleX, v * scaleY] as [number, number])
   }
@@ -228,6 +230,7 @@ export default function CameraImageCanvas({
   selectedFeature,
   mapLayerData,
   location,
+  mapMeta,
   className,
 }: CameraImageCanvasProps) {
   const containerRef          = useRef<HTMLDivElement>(null)
@@ -328,7 +331,7 @@ export default function CameraImageCanvas({
 
     // ── Map フィーチャーをカメラ画像上に投影描画 ──────────────────────────────
     const newProjectedFeatures: ProjectedFeatureHit[] = []
-    if (mapLayerData && mapLayerData.length > 0 && location && egoPose && calibratedSensor.camera_intrinsic) {
+    if (mapLayerData && mapLayerData.length > 0 && mapMeta && egoPose && calibratedSensor.camera_intrinsic) {
       const imageSize: [number, number] = [naturalWidth, naturalHeight]
       const selectedToken = selectedFeature?.properties?.token
 
@@ -338,11 +341,11 @@ export default function CameraImageCanvas({
           const geom = feature.geometry
           if (!geom) continue
           const regions: ProjectedRegion[] = []
-          drawMapFeatureOnCanvas(ctx, geom, color, location, egoPose, calibArray, calibratedSensor.camera_intrinsic, imageSize, scaleX, scaleY, feature.properties, regions)
+          drawMapFeatureOnCanvas(ctx, geom, color, mapMeta, egoPose, calibArray, calibratedSensor.camera_intrinsic, imageSize, scaleX, scaleY, feature.properties, regions)
 
           // 選択中フィーチャーを白でハイライト
           if (selectedToken && feature.properties?.token === selectedToken) {
-            drawMapFeatureOnCanvas(ctx, geom, [255, 238, 128, 170] as RGBA, location, egoPose, calibArray, calibratedSensor.camera_intrinsic, imageSize, scaleX, scaleY, feature.properties)
+            drawMapFeatureOnCanvas(ctx, geom, [255, 238, 128, 170] as RGBA, mapMeta, egoPose, calibArray, calibratedSensor.camera_intrinsic, imageSize, scaleX, scaleY, feature.properties)
           }
 
           if (regions.length > 0) {
@@ -396,7 +399,7 @@ export default function CameraImageCanvas({
     if (bitmapRef.current) {
       drawBBoxesRef.current?.()
     }
-  }, [annotations, egoPose, highlightInstanceToken, editingInstanceToken, calibratedSensor, mapLayerData, location, selectedFeature, view])
+  }, [annotations, egoPose, highlightInstanceToken, editingInstanceToken, calibratedSensor, mapLayerData, location, mapMeta, selectedFeature, view])
 
   // ホイールズーム（preventDefault が必要なため non-passive の native リスナーで登録）
   useEffect(() => {

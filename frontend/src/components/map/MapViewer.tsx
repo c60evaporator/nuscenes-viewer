@@ -10,12 +10,13 @@ import { useViewerStore } from '@/store/viewerStore'
 import { createGeoJsonLayer } from '@/layers/MapAnnotationLayers'
 import { getBasemapBounds, localToWgs84 } from '@/lib/coordinateUtils'
 import MapLegend from './MapLegend'
-import type { GeoJSONFeatureCollection, GeoJSONMapFeature, MapLayer } from '@/types/map'
+import type { GeoJSONFeatureCollection, GeoJSONMapFeature, MapLayer, MapMeta } from '@/types/map'
 import type { EgoPosePoint } from '@/types/sensor'
 
 interface MapViewerProps {
   mapToken:            string | null
   location:            string | null
+  mapMeta:             MapMeta | null   // canvas_edge / GPS 原点（GET /maps 由来）
   onFeatureClick:      (feature: GeoJSONMapFeature, layer: MapLayer) => void
   selectedFeature:     GeoJSONMapFeature | null
   selectedLayer:       MapLayer | null
@@ -52,7 +53,7 @@ function computeBounds(
   return isFinite(west) ? [west, south, east, north] : null
 }
 
-export default function MapViewer({ mapToken, location, onFeatureClick, selectedFeature, egoPoses, currentSampleToken }: MapViewerProps) {
+export default function MapViewer({ mapToken, location, mapMeta, onFeatureClick, selectedFeature, egoPoses, currentSampleToken }: MapViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const enabledLayers = useMapLayerStore((s) => s.enabledLayers)
   const datasetId     = useViewerStore((s) => s.currentDatasetId)
@@ -102,7 +103,7 @@ export default function MapViewer({ mapToken, location, onFeatureClick, selected
     if (egoPoses && egoPoses.length > 0 && location) {
       const points: [number, number][] = []
       for (const ep of egoPoses) {
-        const wgs84 = localToWgs84(ep.translation[0], ep.translation[1], location)
+        const wgs84 = localToWgs84(ep.translation[0], ep.translation[1], mapMeta)
         if (wgs84) points.push(wgs84)
       }
       if (points.length === 0) return
@@ -134,7 +135,7 @@ export default function MapViewer({ mapToken, location, onFeatureClick, selected
     // ── フォールバック①: basemap 全体の bounds（GeoJSON 読み込み前でも即座に表示）
     // egoPoses がない（Map 画面）場合のみ適用
     if ((!egoPoses || egoPoses.length === 0) && location) {
-      const bbounds = getBasemapBounds(location)
+      const bbounds = getBasemapBounds(mapMeta)
       if (bbounds) {
         const [bwest, bsouth, beast, bnorth] = bbounds
         const lon      = (bwest  + beast)  / 2
@@ -175,7 +176,7 @@ export default function MapViewer({ mapToken, location, onFeatureClick, selected
       main: { longitude: lon, latitude: lat, zoom: Math.max(zoom, 1), pitch: 0, bearing: 0 },
     }))
     setViewInitialized(true)
-  }, [egoPoses, location, layerData, viewInitialized])
+  }, [egoPoses, location, mapMeta, layerData, viewInitialized])
 
   // mapToken 変更時に Viewport を再初期化できるようにリセット（派生 state）
   const [prevMapToken, setPrevMapToken] = useState(mapToken)
@@ -192,7 +193,7 @@ export default function MapViewer({ mapToken, location, onFeatureClick, selected
     )
 
   // BitmapLayer（canvas_edge 全体を WGS84 に変換した bounds を使用）
-  const basemapBounds = location ? getBasemapBounds(location) : null
+  const basemapBounds = getBasemapBounds(mapMeta)
   const bitmapLayer = basemapBounds && basemapBitmap
     ? new BitmapLayer({
         id:     'basemap',
@@ -205,7 +206,7 @@ export default function MapViewer({ mapToken, location, onFeatureClick, selected
   const egoPosePoints: { position: [number, number]; isCurrent: boolean }[] = []
   if (egoPoses && location) {
     for (const ep of egoPoses) {
-      const wgs84 = localToWgs84(ep.translation[0], ep.translation[1], location)
+      const wgs84 = localToWgs84(ep.translation[0], ep.translation[1], mapMeta)
       if (wgs84) egoPosePoints.push({
         position: wgs84,
         isCurrent: ep.sample_token === currentSampleToken,

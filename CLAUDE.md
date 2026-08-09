@@ -50,16 +50,24 @@ project-root/
 │       │   ├── sensor.py                   # CalibratedSensorResponse, EgoPoseResponse
 │       │   ├── map.py                      # Map expansion (MapResponse, GeoJSONFeature)
 │       │   └── common.py                   # Point3D, Quaternion, Dimensions3D など共通型
+│       ├── lib/
+│       │   ├── storage.py                  # ローカル / S3 のファイル読み出し
+│       │   └── basemap.py                  # basemap パス解決（投入時）とデータルート検証（配信時）
 │       ├── converters/                     # DB → APIスキーマへの変換ロジック
 │       │   ├── annotation.py               # SampleAnnotation → BoundingBox3D
 │       │   ├── scene.py                    # Scene → SceneResponse
 │       │   ├── sensor.py                   # EgoPose → 変換行列など
+│       │   ├── dataset.py                  # Dataset / MapSet → レスポンス
+│       │   ├── map.py                      # MapMeta → MapMetaResponse（GPS原点を settings.yml から解決）
 │       │   └── geometry.py                 # GeoAlchemy2 → GeoJSON変換など
-│       ├── service/                        # ビジネスロジック層（Repository + Converter の組合せ）
-│       │   ├── annotation.py               # アノテーション取得・更新サービス
-│       │   ├── geometry.py                 # ジオメトリ計算サービス（面積・長さ等）
-│       │   ├── scene.py                    # シーン・サンプル関連サービス
-│       │   └── sensor.py                   # センサーデータ配信サービス
+│       ├── services/                       # ビジネスロジック層（Repository + Converter の組合せ）
+│       │   ├── map_set_link_service.py     # dataset ↔ map_set の紐付け（CLI 3本で共有）
+│       │   ├── scene_import_service.py     # POST /scenes/import
+│       │   ├── scene_delete_service.py     # DELETE /scenes/{token}
+│       │   ├── annotation_edit_service.py  # prev/next チェーンの書き換え
+│       │   ├── annotation_merger.py        # SampleAnnotation + AnnotationEdit のマージ
+│       │   ├── nuscenes_export_service.py  # nuScenes 形式エクスポート（dataset スコープ）
+│       │   └── nuscenes_export_builders.py # 各 JSON ファイルの組み立て
 │       ├── repositories/                   # DBアクセスの抽象化（クエリの責務）
 │       │   ├── dataset.py                  # DatasetRepository, MapSetRepository（作成・削除含む）
 │       │   ├── scene.py                    # SceneRepository
@@ -76,6 +84,10 @@ project-root/
 │                   ├── sensors.py          # GET /sensors, GET /calibrated-sensors, GET /ego-poses, GET /sensor-data/{token}/image, GET /sensor-data/{token}/pointcloud
 │                   ├── maps.py             # GET /maps, GET /maps/{token}, GET /maps/{token}/geojson, GET /maps/{location}/basemap
 │                   ├── categories.py       # GET /categories
+│                   ├── attributes.py       # GET /attributes
+│                   ├── visibilities.py     # GET /visibilities
+│                   ├── datasets.py         # GET /datasets, GET /datasets/{id}, GET /map-sets（dataset_id 不要）
+│                   ├── export.py           # GET /export/nuscenes, GET /export/nuscenes/{scene_token}
 │                   ├── instances.py        # GET /instances, GET /instances/{token}, GET /instances/{token}/annotations, GET /instances/{token}/best-camera
 │                   └── logs.py             # GET /logs
 ├── frontend/
@@ -84,7 +96,7 @@ project-root/
 │   └── src/
 │       ├── pages/               # ScenePage, SamplePage, InstancePage, AnnotationPage, MapPage, SampleMapPage
 │       ├── components/          # layout/, common/, scene/, sample/, instance/, annotation/, map/, sample-map/, ui/
-│       ├── api/                 # TanStack Query hooks (scenes, samples, annotations, instances, sensors, maps, categories, logs)
+│       ├── api/                 # TanStack Query hooks（client.ts の apiFetch / apiUrl が dataset_id を自動付与）
 │       ├── store/               # viewerStore, navigationStore, mapLayerStore, layerStore
 │       ├── types/               # annotation, scene, sensor, map, navigation, common
 │       ├── layers/              # MapAnnotationLayers.ts（Deck.gl レイヤー定義）
@@ -112,18 +124,39 @@ project-root/
   後から `scripts/link_map_set.py` で紐付け／解除できる。紐付けロジックは
   `app/services/map_set_link_service.py` に集約し、CLI 3 本で共有する
   （location 整合性チェック: dataset の logs.location ⊆ map_set の map_meta.location）
-- maps 系エンドポイントは `dataset_id` を **必須クエリ**で受け取り（`dependencies.get_dataset`）、
-  その dataset が参照する map_set にスコープする。`map_set_id` が NULL のときは
-  `GET /maps` が空リスト、他は 404。省略時に全マップを返すフォールバックは作らない
+- **`/datasets` `/map-sets` を除く全エンドポイントが `dataset_id` を必須クエリで受け取る**
+  （`dependencies.get_dataset` → `CurrentDataset`）。省略時は 422、不明な ID は 404。
+  既定データセットへのフォールバックは作らない
+- maps 系だけは dataset ではなく **その dataset が参照する map_set** にスコープする。
+  `map_set_id` が NULL のときは `GET /maps` が空リスト、他は 404
+- 「存在しない token」と「他データセットの token」は**区別せず同一の 404 + 同一 detail** を返す
+  （区別すると他データセットのレコードの存在有無が漏れる）。読み取りだけでなく
+  書き込み（PATCH/POST/DELETE annotations, DELETE scenes）も同じガードを通す
 - 未紐付けデータセットへの `POST /scenes/import` は log.location の検証をスキップし、
   `SceneImportResult.warnings` で通知する。スキップ判定は必ずサービス層が
-  DB の `dataset.map_set_id` を見て行う（リクエスト側のフラグは受け付けない）
+  DB の `dataset.map_set_id` を見て行う（リクエスト側のフラグは受け付けない）。
+  なお **投入先の権威は Form の `dataset_id` のみ**（クエリの dataset_id は無視する）
 - インポート時に token を `uuid5(dataset_id または map_set_id, 元token)` で名前空間化し、
   元 token は各テーブルの `source_token` に保存する（mini と trainval の token 衝突対策）。
   変換の実装は `app/json_conversion/tokens.py` の `make_token_mapper` のみを使う
 - POST /scenes/import に渡す JSON の token は常に「元データセットの token（source 空間）」。
   DB の既存行を指す参照（calibrated_sensor.sensor_token 等）も同じ規則で変換して解決する
-- リポジトリは dataset_id を自力で推論しない（引数で受け取る）
+- リポジトリは dataset_id を自力で推論しない（**引数で必須**。デフォルト値 None を付けない）
+- **JOIN では起点テーブル 1 箇所にだけ dataset_id 条件を付ける**（JOIN 先には付けない）。
+  どのテーブルを起点にしたかは必ずコメントで残す
+- sample_annotations と annotation_edits をマージする経路（一覧・エクスポート）は
+  **両テーブルとも** dataset_id で絞る。片方だけだと他データセットの編集差分が混入する
+- `app/services/annotation_merger.py` だけは例外で dataset_id を取らない（名前空間化済みの
+  単一 token 起点の引き当てのみで、呼び出し元が必ずスコープ済み）
+
+### basemap 画像の配信
+- 配信元は **`map_meta.basemap_path`**（DB）。エンドポイント側にファイル名を持たない
+- 投入時に `app/lib/basemap.py` の `resolve_basemap_path()` が
+  `maps/{location}.png` → nuScenes 標準 4 ロケーションの対応表 → `maps/basemap/{location}.png`
+  の順に**実在するファイル**を探して決める（無ければ NULL）
+- 配信時は location の正規表現チェック（400）に加え、DB 由来のパスも
+  `assert_within_dataroot()` でデータルート外を弾く
+- 既存 map_set の backfill はマイグレーション `a1c74f9be2d0`（純 SQL・冪等）で行う
 
 ## Frontend
 - 描画:      Deck.gl 9.x
@@ -152,6 +185,14 @@ project-root/
 ### APIアクセス
 - fetch は必ず `src/api/client.ts` の `apiFetch` を経由する
 - コンポーネントから直接 fetch を呼ばない
+- **dataset_id の付与は `apiFetch` / `apiUrl` に一元化**する（呼び出し側で手書きしない）。
+  バイナリ配信（画像 / basemap / export ZIP）だけは生 fetch が必要なので、
+  URL 組み立てに `apiUrl()` を使う
+- **全 queryKey の第2要素に datasetId を入れる**（`['scenes', datasetId, ...]`）。
+  入れ忘れるとデータセット切り替え時に前のデータが表示される。特に
+  `staleTime: Infinity` のもの（sensor-image / calibrated-sensors / basemap 等）は必須。
+  無効化（`invalidateQueries`）のキーも同じ並びに合わせる
+- 保険として Header のデータセット切り替え時に `queryClient.removeQueries()` を実行する
 
 ## Database
 - Engine: PostgreSQL 16 + PostGIS 3.4
@@ -193,12 +234,19 @@ def wkb_to_geojson(wkb) -> dict:
 - エラーは `{"detail": "..."}`形式で返す
 
 ### エンドポイント構成
-実装済みリソース: **scenes / samples / annotations / sensors / maps / categories / instances / logs**
+実装済みリソース: **datasets / map-sets / scenes / samples / annotations / sensors / maps /
+categories / attributes / visibilities / instances / logs / export**
+
+**`/datasets` と `/map-sets` 以外の全エンドポイントは `dataset_id` クエリが必須**
+（省略時 422 / 不明な ID は 404）。`POST /scenes/import` のみ Form で受け取る。
 
 主要エンドポイント一覧:
 
 | Method | Path | 用途 |
 |--------|------|------|
+| GET | `/api/v1/datasets` | データセット一覧（map_set_name 付き。dataset_id 不要） |
+| GET | `/api/v1/datasets/{id}` | データセット1件（dataset_id 不要） |
+| GET | `/api/v1/map-sets` | マップセット一覧（dataset_id 不要） |
 | GET | `/api/v1/scenes` | シーン一覧（limit/offset） |
 | GET | `/api/v1/scenes/{token}` | シーン1件 |
 | GET | `/api/v1/scenes/{token}/samples` | シーン内サンプル一覧 |
@@ -213,22 +261,26 @@ def wkb_to_geojson(wkb) -> dict:
 | GET | `/api/v1/calibrated-sensors` | キャリブレーション済みセンサー一覧 |
 | GET | `/api/v1/sensor-data/{token}/image` | センサー画像バイナリ配信 |
 | GET | `/api/v1/sensor-data/{token}/pointcloud` | 点群 JSON 配信 |
-| GET | `/api/v1/maps` | マップ一覧 |
+| GET | `/api/v1/maps` | マップ一覧（canvas_edge と GPS 原点 origin_lat/lon を含む） |
 | GET | `/api/v1/maps/{token}/geojson` | マップ GeoJSON |
-| GET | `/api/v1/maps/{location}/basemap` | ベースマップ画像バイナリ配信 |
+| GET | `/api/v1/maps/{location}/basemap` | ベースマップ画像バイナリ配信（map_meta.basemap_path 経由） |
 | GET | `/api/v1/categories` | カテゴリ一覧（全件・ページネーションなし） |
+| GET | `/api/v1/attributes` | 属性一覧 |
+| GET | `/api/v1/visibilities` | 可視性レベル一覧 |
 | GET | `/api/v1/instances` | インスタンス一覧（scene_token/category_name フィルタ対応） |
 | GET | `/api/v1/instances/{token}/annotations` | インスタンスの全アノテーション（timestamp 昇順） |
 | GET | `/api/v1/instances/{token}/best-camera` | インスタンスが最もよく写るカメラチャンネルと sample_data_token |
-| GET | `/api/v1/logs` | ログ一覧（location フィルタ対応） |
+| GET | `/api/v1/logs` | ログ一覧 |
+| GET | `/api/v1/export/nuscenes` | 指定データセット全体の nuScenes 形式 ZIP |
+| GET | `/api/v1/export/nuscenes/{scene_token}` | 単一シーンの nuScenes 形式 ZIP |
 
-フルCRUD（POST/PUT/DELETE）は現時点では annotations の PATCH のみ実装。
+フルCRUD（POST/PUT/DELETE）は現時点では annotations と scenes（import/delete）のみ実装。
 将来的に POST/PUT/DELETE を追加する場合は各エンドポイントファイルに追記すること。
 
 ### ページネーション
 ```python
-# 全GETリストエンドポイントで共通化
-GET /api/v1/scenes?limit=50&offset=0
+# 全GETリストエンドポイントで共通化（dataset_id は必須）
+GET /api/v1/scenes?dataset_id=<uuid>&limit=50&offset=0
 ```
 
 ### LiDAR点群の形式
@@ -280,6 +332,10 @@ docker compose run --rm api python scripts/link_map_set.py --dataset-name my-dat
 docker compose run --rm api python scripts/import_nuscenes_map.py \
   --map-set-name nuscenes-map-v1.3 --attach-to-dataset my-dataset
 ```
+
+basemap 画像は map_meta.basemap_path から配信する。マップ投入時に自動で解決されるが、
+このカラムが入る前に投入した map_set はマイグレーション `a1c74f9be2d0` が backfill する
+（`make migrate` で適用される）。
 
 ## 実装上の制約
 - SQLAlchemy 2.xの `Session` は `Annotated` + `Depends` でDI

@@ -2,7 +2,10 @@
 nuscenes-viewerのフロントエンド
 
 ## UI Overview
-- Mapを画面左上の`Map Selection`プルダウンメニューで選択し、Map内のリソース（Scene, Sample, Instance, Annotation, Map）を表示するWebアプリ
+- 画面左上の`Dataset`プルダウンでデータセットを、隣の`Location`プルダウンでロケーションを選び、
+  その中のリソース（Scene, Sample, Instance, Annotation, Map）を表示するWebアプリ
+- Location の選択肢は logs 由来でマップの有無と独立。マップ未紐付けデータセットでは
+  Map / Sample&Map タブのみ disabled になる
 - 表示するリソースの種類を画面上側のタブで切り替え、それぞれ別画面で表示する
 - リソース表示用画面はScene, Sample, Instance, Annotation, Map, Sample&Mapの6種類（各画面の詳細は後ほど記載）
 - Map上に表示されたポリゴン、ライン、ポイント、およびカメラやLiDAR画面上に表示されたアノテーション（バウンディングボックス）はクリックで選択できるようにする
@@ -20,11 +23,14 @@ nuscenes-viewerのフロントエンド
 - baseURL: /api/v1
 - クライアント: src/api/client.ts の apiFetch を必ず経由する
 - コンポーネントから直接fetchを呼ばない
+- `/datasets` `/map-sets` 以外は **dataset_id 必須**。付与は apiFetch / apiUrl が行う
+- 全 queryKey の第2要素に datasetId を入れる（`['scenes', datasetId, ...]`）。
+  `staleTime: Infinity` のものは特に注意。invalidateQueries のキーも同じ並びにする
 
 ## レイアウト共通仕様
 - 全体: 3ペイン構成（左280px固定 / 中央flex / 右280px固定）
 - ヘッダー: 上部固定バー（黒背景）
-  - 左端: Map Selectionプルダウン
+  - 左端: Dataset プルダウン + Location プルダウン
   - 残り: Scene/Sample/Instance/Annotation/Map/Sample&Map タブ
   - アクティブタブは青文字
 - 左ペイン: 上部フィルタ群（濃いグレー背景） + リスト（白背景・枠線あり）
@@ -40,7 +46,7 @@ nuscenes-viewerのフロントエンド
 画面デザイン案は`design_document/frontend/design_mockups`も参照
 
 ### 1. Scene
-- `Map Selection`プルダウンメニューで選択したMapに紐づくScene情報を表示する
+- `Location`プルダウンメニューで選択したロケーションに紐づくScene情報を表示する
 - 左側のペインにSceneの一覧をリスト表示（ソートは名前順）。クリックで特定のSceneを選択できるようにする
 - 左側のペイン上側にプルダウンメニューのLogフィルタを設置し、リスト表示のSceneを絞れるようにする（フィルタなしをデフォルトの選択肢にする）
 - 中央のメイン画面に、左側のペインでクリック選択したSceneの全てのSampleのEgo poseの点を、地図の画像（`$NUSCENES_DATAROOT/maps`直下の対応するpng）上に点の集合として表示（最初と最後の点だけ色を変えて"Start", "End"と表記）
@@ -48,7 +54,7 @@ nuscenes-viewerのフロントエンド
 - 右側のペイン下部に`Samples`と`Instances`と`Sample&Map`ボタンを設置し、それぞれを押すとSceneでフィルタをかけた「Sample」画面、「Instance」画面、「Sample&Map」画面に遷移するようにする
 
 ### 2. Sample
-- `Map Selection`プルダウンメニューで選択したMapに紐づくSample情報を表示する
+- `Location`プルダウンメニューで選択したロケーションに紐づくSample情報を表示する
 - 左側のペインにSampleの一覧をリスト表示（ソートはtimestamp昇順）。クリックで特定のSampleを選択できるようにする
 - 左側のペイン上側にプルダウンメニューのSceneフィルタを設置し、リスト表示対象のSampleを絞れるようにする。デフォルト値は最初のScene。Scene画面から`Samples`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
 - 中央のメイン画面に、左側のペインでクリック選択したSampleのアノテーションを表示
@@ -70,7 +76,7 @@ nuscenes-viewerのフロントエンド
 - 下部: Annotations ボタン
 
 ### 3. Instance
-- `Map Selection`プルダウンメニューで選択したMapに紐づくInstance情報を表示する
+- `Location`プルダウンメニューで選択したロケーションに紐づくInstance情報を表示する
 - 左側のペインにInstanceの一覧をリスト表示（ソートは`frontend/config/settings.yml`の`annotation.category_order`の順番）。クリックで特定のInstanceを選択できるようにする
 - 左側のペイン上側にプルダウンメニューのSceneフィルタを設置し、リスト表示対象のInstanceを絞れるようにする。デフォルト値は最初のScene。Scene画面から`Instances`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
 - Sceneフィルタの下にCategoryフィルタを設置（フィルタなしをデフォルトの選択肢にする）
@@ -83,7 +89,7 @@ nuscenes-viewerのフロントエンド
 - 右側のペイン下部に`Annotations`ボタンを設置し、押すとSceneとInstanceでフィルタをかけた「Annotations」画面に別ウィンドウで遷移するようにする
 
 ### 4. Annotation
-- `Map Selection`プルダウンメニューで選択したMapに紐づくAnnotation情報を表示する
+- `Location`プルダウンメニューで選択したロケーションに紐づくAnnotation情報を表示する
 - 左側のペインにAnnotationの一覧をリスト表示。Instance画面から`Annotations`ボタンで遷移した場合はアノテーションのSample一覧を、それ以外の場合はアノテーションのInstance一覧をリスト表示する。クリックで特定のAnnotationを選択できるようにする
 - 左側のペイン上側にプルダウンメニューのSceneフィルタを設置し、リスト表示対象のInstanceを絞れるようにする。デフォルト値は最初のScene。Sample画面またはInstance画面から`Annotations`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
 - Sceneフィルタの下にSampleフィルタを設置（`Annotations`ボタンで遷移していない場合、フィルタなしをデフォルトの選択肢にする）。Sample画面から`Annotations`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
@@ -95,7 +101,7 @@ nuscenes-viewerのフロントエンド
 - 右側のペインに、左側のペインで選択したAnnotationの情報を表示（translation, rotation等のAPIのフィールド情報、およびカテゴリ名）
 
 ### 5. Map
-- `Map Selection`プルダウンメニューで選択したMapのアノテーション（Map expansion）を表示する
+- `Location`プルダウンメニューで選択したロケーションのアノテーション（Map expansion）を表示する
 - ポリゴンで表示するアノテーションは、drivable_area,road_segment,road_block,lane,lane_connector,carpark_area,stop_line,ped_crossing,walkway
 - ラインで表示するアノテーションは、road_divider,lane_divider
 - ポイントで表示するアノテーションはtraffic_light
@@ -107,7 +113,7 @@ nuscenes-viewerのフロントエンド
 - 右側のペインに、中央のメイン画面でクリックしたアノテーションの情報を表示（DBにおける各カラム情報＋ポリゴンなら面積。ラインなら長さ）
 
 ### 6. Sample&Map
-- `Map Selection`プルダウンメニューで選択したMapに紐づくSampleのセンサ画像（カメラまたはLiDARまたはRADER）上に、Mapのアノテーション（Map expansion）を重ねて表示する
+- `Location`プルダウンメニューで選択したロケーションに紐づくSampleのセンサ画像（カメラまたはLiDARまたはRADER）上に、Mapのアノテーション（Map expansion）を重ねて表示する
 - ポリゴン、ライン、ポイントで表示するアノテーションはMap画面と同じ
 - これらのアノテーションのポリゴン、ライン、ポイントは、クリックできるようにする
 - アノテーションの凡例はUIコンポーネントとして別に置く

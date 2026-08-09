@@ -18,52 +18,72 @@ class AnnotationEditRepository:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def get_by_token(self, token: str) -> AnnotationEdit | None:
+    async def get_by_token(self, token: str, dataset_id: str) -> AnnotationEdit | None:
         """edit 自身の token で取得."""
         result = await self.db.execute(
-            select(AnnotationEdit).where(AnnotationEdit.token == token)
+            select(AnnotationEdit).where(
+                AnnotationEdit.token == token,
+                AnnotationEdit.dataset_id == dataset_id,
+            )
         )
         return result.scalar_one_or_none()
 
-    async def get_modify_by_base(self, base_token: str) -> AnnotationEdit | None:
+    async def get_modify_by_base(
+        self, base_token: str, dataset_id: str
+    ) -> AnnotationEdit | None:
         """base_token の最新 modify edit を取得."""
         result = await self.db.execute(
             select(AnnotationEdit).where(
                 AnnotationEdit.base_token == base_token,
+                AnnotationEdit.dataset_id == dataset_id,
                 AnnotationEdit.edit_type == 'modify',
             )
         )
         return result.scalar_one_or_none()
-    
-    async def get_add_by_token(self, token: str) -> AnnotationEdit | None:
+
+    async def get_add_by_token(self, token: str, dataset_id: str) -> AnnotationEdit | None:
         """add edit を自身の token で取得."""
         result = await self.db.execute(
             select(AnnotationEdit).where(
                 AnnotationEdit.token == token,
+                AnnotationEdit.dataset_id == dataset_id,
                 AnnotationEdit.edit_type == 'add',
             )
         )
         return result.scalar_one_or_none()
 
-    async def get_by_sample(self, sample_token: str) -> list[AnnotationEdit]:
+    async def get_by_sample(
+        self, sample_token: str, dataset_id: str
+    ) -> list[AnnotationEdit]:
         """sample_token の全 edits を取得 (modify/add/delete すべて)."""
         result = await self.db.execute(
-            select(AnnotationEdit).where(AnnotationEdit.sample_token == sample_token)
+            select(AnnotationEdit).where(
+                AnnotationEdit.sample_token == sample_token,
+                AnnotationEdit.dataset_id == dataset_id,
+            )
         )
         return list(result.scalars().all())
 
-    async def get_by_instance(self, instance_token: str) -> list[AnnotationEdit]:
+    async def get_by_instance(
+        self, instance_token: str, dataset_id: str
+    ) -> list[AnnotationEdit]:
         """instance_token の全 edits を取得."""
         result = await self.db.execute(
-            select(AnnotationEdit).where(AnnotationEdit.instance_token == instance_token)
+            select(AnnotationEdit).where(
+                AnnotationEdit.instance_token == instance_token,
+                AnnotationEdit.dataset_id == dataset_id,
+            )
         )
         return list(result.scalars().all())
 
-    async def get_delete_by_base(self, base_token: str) -> AnnotationEdit | None:
+    async def get_delete_by_base(
+        self, base_token: str, dataset_id: str
+    ) -> AnnotationEdit | None:
         """base_token の delete edit を取得."""
         result = await self.db.execute(
             select(AnnotationEdit).where(
                 AnnotationEdit.base_token == base_token,
+                AnnotationEdit.dataset_id == dataset_id,
                 AnnotationEdit.edit_type == 'delete',
             )
         )
@@ -219,9 +239,12 @@ class InstanceEditRepository:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def get_by_token(self, token: str) -> InstanceEdit | None:
+    async def get_by_token(self, token: str, dataset_id: str) -> InstanceEdit | None:
         result = await self.db.execute(
-            select(InstanceEdit).where(InstanceEdit.token == token)
+            select(InstanceEdit).where(
+                InstanceEdit.token == token,
+                InstanceEdit.dataset_id == dataset_id,
+            )
         )
         return result.scalar_one_or_none()
 

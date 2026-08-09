@@ -27,6 +27,7 @@ interface SamplePageProps {
 
 export default function SamplePage({ activeTab, onTabChange }: SamplePageProps) {
   const currentMapLocation = useViewerStore((s) => s.currentMapLocation)
+  const currentDatasetId   = useViewerStore((s) => s.currentDatasetId)
   const currentSampleToken = useViewerStore((s) => s.currentSampleToken)
   const setSample          = useViewerStore((s) => s.setSample)
   const setInstance        = useViewerStore((s) => s.setInstance)
@@ -59,6 +60,17 @@ export default function SamplePage({ activeTab, onTabChange }: SamplePageProps) 
       .filter((s) => locationLogTokens.has(s.log_token))
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [scenesData, locationLogTokens])
+
+  // データセット変更時にリセット（派生 state）
+  // 前データセットの token は新データセットには存在しないため、
+  // location 変更時と違いロックの有無に関わらず必ずリセットする
+  const [prevDatasetId, setPrevDatasetId] = useState(currentDatasetId)
+  if (prevDatasetId !== currentDatasetId) {
+    setPrevDatasetId(currentDatasetId)
+    setSelectedSceneToken(null)
+    setSample(null)
+    setHighlightInstanceToken(null)
+  }
 
   // location 変更時にリセット（派生 state）
   const [prevMapLocation, setPrevMapLocation] = useState(currentMapLocation)

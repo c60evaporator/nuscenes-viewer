@@ -22,10 +22,11 @@ import {
   globalToSensor,
   globalToMapPixel,
   egoPoseToPixel,
-  NUSCENES_MAP_META,
+  BASEMAP_RESOLUTION_M_PER_PX,
   makeMapProjection,
 } from './coordinateUtils'
 import { getBBoxFrontCenter, getBBoxArrowTip } from './bboxArrowGeometry'
+import type { MapMeta } from '@/types/map'
 import { WAYPOINTS } from '@/config/settings'
 
 // ── レイアウト ────────────────────────────────────────────────────────────────
@@ -108,7 +109,9 @@ export interface VideoFrameContext {
   calibSensorMap: Record<string, CalibratedSensor>
   egoPoses:       EgoPosePoint[]
   basemap:        ImageBitmap | null
-  location:       string | null
+  // canvas_edge / GPS 原点（GET /maps 由来）。純ライブラリなのでフックは使えず、
+  // 呼び出し元（useVideoBuilder）から受け取る。null なら basemap 上に描けない
+  mapMeta:        MapMeta | null
 }
 
 // ── 描画 ─────────────────────────────────────────────────────────────────────
@@ -170,7 +173,7 @@ function drawCell(
   const { channel } = cell
 
   if (channel === 'EGO_POSE') {
-    if (!mfc.location || !mfc.basemap || mfc.egoPoses.length === 0) {
+    if (!mfc.mapMeta || !mfc.basemap || mfc.egoPoses.length === 0) {
       drawPlaceholder(ctx, cell, 'No Map')
       return
     }
@@ -270,25 +273,25 @@ function drawBevCell(
   const egoPose = frame.egoPose
 
   // basemap 切り出し・回転描画（devkit の render_ego_centric_map() 相当）
-  if (mfc.basemap && egoPose && mfc.location) {
-    const meta = NUSCENES_MAP_META[mfc.location]
-    if (meta) {
+  if (mfc.basemap && egoPose && mfc.mapMeta) {
+    const meta = mfc.mapMeta
+    {
       const bitmap = mfc.basemap
-      const { resolution } = meta
+      const resolution = BASEMAP_RESOLUTION_M_PER_PX
       const axesLimitPx = BEV_AXES_LIMIT_M / resolution
 
       const [w, qx, qy, qz] = egoPose.rotation
       const yaw = Math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz))
 
       const centerPixel = globalToMapPixel(
-        egoPose.translation[0], egoPose.translation[1], mfc.location,
+        egoPose.translation[0], egoPose.translation[1], meta,
       )
       if (centerPixel) {
         const [cx_map, cy_map] = centerPixel
 
         // bitmap はリサイズ済みの可能性があるためスケール係数を計算
-        const origW  = meta.canvasEdge[0] / resolution
-        const origH  = meta.canvasEdge[1] / resolution
+        const origW  = meta.canvas_edge[0] / resolution
+        const origH  = meta.canvas_edge[1] / resolution
         const scaleX = bitmap.width  / origW
         const scaleY = bitmap.height / origH
 
@@ -370,9 +373,8 @@ function drawEgoPoseCell(
   sampleIndex: number,
   mfc:         VideoFrameContext,
 ): void {
-  const bitmap   = mfc.basemap!
-  const location = mfc.location!
-  const meta = NUSCENES_MAP_META[location]
+  const bitmap = mfc.basemap!
+  const meta   = mfc.mapMeta
   if (!meta) {
     drawPlaceholder(ctx, cell, 'No Map')
     return
@@ -383,7 +385,7 @@ function drawEgoPoseCell(
   // シーン全 ego pose の bitmap 上ピクセル範囲を計算
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   for (const pose of mfc.egoPoses) {
-    const [px, py] = egoPoseToPixel(pose.translation, location, displaySize)
+    const [px, py] = egoPoseToPixel(pose.translation, meta, displaySize)
     if (px < minX) minX = px
     if (px > maxX) maxX = px
     if (py < minY) minY = py
@@ -391,7 +393,7 @@ function drawEgoPoseCell(
   }
 
   // 40m 相当のマージン（bitmap ピクセル換算）
-  const marginPx = (40 / meta.canvasEdge[0]) * bitmap.width
+  const marginPx = (40 / meta.canvas_edge[0]) * bitmap.width
   const sx = Math.max(0, minX - marginPx)
   const sy = Math.max(0, minY - marginPx)
   const sw = Math.min(bitmap.width,  maxX + marginPx) - sx
@@ -414,7 +416,7 @@ function drawEgoPoseCell(
   // drawEgoPoses は displaySize[0]/3000 で点サイズを決めるため、
   // transform の縮小分を dotRadiusPx で補正して見た目サイズを維持する
   drawEgoPoses(
-    ctx, mfc.egoPoses, sampleIndex, displaySize, makeMapProjection(location, []),
+    ctx, mfc.egoPoses, sampleIndex, displaySize, makeMapProjection(meta, []),
     false, WAYPOINTS.SAMPLE_WAYPOINT_SIZE / cellScale,
   )
   ctx.restore()

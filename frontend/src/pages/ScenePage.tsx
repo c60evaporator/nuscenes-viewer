@@ -61,6 +61,16 @@ export default function ScenePage({ activeTab, onTabChange }: ScenePageProps) {
   // （最終的な検証はバックエンドが dataset.map_set_id を見て行う）
   const hasMapSet = useHasMapSet()
 
+  // データセット変更時にリセット（派生 state）。
+  // log token / scene token は前データセットのものなので必ず捨てる
+  const [prevDatasetId, setPrevDatasetId] = useState(currentDatasetId)
+  if (prevDatasetId !== currentDatasetId) {
+    setPrevDatasetId(currentDatasetId)
+    setSelectedLogToken(null)
+    setMapClickedToken(null)
+    setPendingScrollName(null)
+  }
+
   // ロケーション内の log token セット
   const locationLogTokens = useMemo(
     () => new Set((logsData ?? []).map((l) => l.token)),

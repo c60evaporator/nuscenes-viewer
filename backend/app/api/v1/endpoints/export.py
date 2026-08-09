@@ -8,7 +8,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_db
+from app.dependencies import CurrentDataset, get_db
+from app.models.dataset import Dataset
 from app.models.scene import Scene
 from app.services.nuscenes_export_service import NuScenesExportService
 
@@ -26,30 +27,40 @@ _EXPECTED_FILES = {
 @router.get('/nuscenes/{scene_token}')
 async def export_nuscenes_scene(
     scene_token: str,
+    dataset: CurrentDataset,
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
-    """単一シーンの nuScenes 形式メタデータを ZIP で返す."""
-    result = await db.execute(select(Scene).where(Scene.token == scene_token))
+    """単一シーンの nuScenes 形式メタデータを ZIP で返す.
+
+    他データセットの scene_token は 404（存在しない場合と区別しない）。
+    """
+    result = await db.execute(
+        select(Scene).where(
+            Scene.token == scene_token,
+            Scene.dataset_id == dataset.id,
+        )
+    )
     if result.scalar_one_or_none() is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Scene '{scene_token}' not found",
         )
-    return await _build_export_response(db, scene_token)
+    return await _build_export_response(db, scene_token, dataset)
 
 
 @router.get('/nuscenes')
 async def export_nuscenes_all(
+    dataset: CurrentDataset,
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
-    """全シーンの nuScenes 形式メタデータを ZIP で返す."""
-    return await _build_export_response(db, None)
+    """指定データセットの全シーンの nuScenes 形式メタデータを ZIP で返す."""
+    return await _build_export_response(db, None, dataset)
 
 
 async def _build_export_response(
-    db: AsyncSession, scene_token: str | None
+    db: AsyncSession, scene_token: str | None, dataset: Dataset
 ) -> StreamingResponse:
-    service  = NuScenesExportService(db)
+    service  = NuScenesExportService(db, dataset)
     records  = await service.build_all_records(scene_token)
     warnings = service.validate_consistency(records)
 

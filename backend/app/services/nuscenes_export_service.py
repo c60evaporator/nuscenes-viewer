@@ -5,6 +5,7 @@
 """
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.dataset import Dataset
 from app.services.nuscenes_export_builders import (
     build_attribute_records,
     build_calibrated_sensor_records,
@@ -25,30 +26,35 @@ from app.services.nuscenes_export_builders import (
 class NuScenesExportService:
     """nuScenes 形式エクスポートサービス.
 
-    scene_token が None の場合は全シーン分を出力する.
+    出力は常に 1 つの dataset に閉じる（複数データセットを混ぜた ZIP は
+    devkit で読めない nuScenes JSON になるため）。
+    scene_token が None の場合はその dataset の全シーン分を出力する.
     """
 
-    def __init__(self, db: AsyncSession) -> None:
-        self.db = db
+    def __init__(self, db: AsyncSession, dataset: Dataset) -> None:
+        self.db      = db
+        self.dataset = dataset
 
     async def build_all_records(
         self, scene_token: str | None
     ) -> dict[str, list[dict]]:
         """全 13 ファイルの内容を組み立てて辞書で返す."""
+        ds_id      = self.dataset.id
+        map_set_id = self.dataset.map_set_id   # マップ系だけ map_set スコープ
         return {
-            'sample_annotation.json': await build_sample_annotation_records(self.db, scene_token),
-            'instance.json':          await build_instance_records(self.db, scene_token),
-            'category.json':          await build_category_records(self.db),
-            'attribute.json':         await build_attribute_records(self.db),
-            'visibility.json':        await build_visibility_records(self.db),
-            'sample.json':            await build_sample_records(self.db, scene_token),
-            'scene.json':             await build_scene_records(self.db, scene_token),
-            'sample_data.json':       await build_sample_data_records(self.db, scene_token),
-            'calibrated_sensor.json': await build_calibrated_sensor_records(self.db, scene_token),
-            'ego_pose.json':          await build_ego_pose_records(self.db, scene_token),
-            'log.json':               await build_log_records(self.db, scene_token),
-            'map.json':               await build_map_records(self.db, scene_token),
-            'sensor.json':            await build_sensor_records(self.db),
+            'sample_annotation.json': await build_sample_annotation_records(self.db, scene_token, ds_id),
+            'instance.json':          await build_instance_records(self.db, scene_token, ds_id),
+            'category.json':          await build_category_records(self.db, ds_id),
+            'attribute.json':         await build_attribute_records(self.db, ds_id),
+            'visibility.json':        await build_visibility_records(self.db, ds_id),
+            'sample.json':            await build_sample_records(self.db, scene_token, ds_id),
+            'scene.json':             await build_scene_records(self.db, scene_token, ds_id),
+            'sample_data.json':       await build_sample_data_records(self.db, scene_token, ds_id),
+            'calibrated_sensor.json': await build_calibrated_sensor_records(self.db, scene_token, ds_id),
+            'ego_pose.json':          await build_ego_pose_records(self.db, scene_token, ds_id),
+            'log.json':               await build_log_records(self.db, scene_token, ds_id),
+            'map.json':               await build_map_records(self.db, scene_token, ds_id, map_set_id),
+            'sensor.json':            await build_sensor_records(self.db, ds_id),
         }
 
     def validate_consistency(

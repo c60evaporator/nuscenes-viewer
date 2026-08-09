@@ -7,10 +7,12 @@ from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.converters.geometry import to_geojson_feature_collection
+from app.converters.map import MapConverter
 from app.dependencies import CurrentDataset, get_db
 from app.repositories.map import MapRepository
 from app.schemas.common import PaginatedResponse
 from app.schemas.map import GeoJSONFeatureCollection, MapLayer, MapMetaResponse
+from app.lib.basemap import UnsafeBasemapPath, assert_within_dataroot
 from app.lib.storage import read_file
 
 router = APIRouter(tags=["maps"])
@@ -20,6 +22,7 @@ router = APIRouter(tags=["maps"])
 # 参照する map_set にスコープする。
 _NO_MAP_SET = "このデータセットにはマップセットが紐付いていません"
 _NO_LOCATION_MAP = "この location のマップは登録されていません"
+_NO_BASEMAP_IMAGE = "この location の basemap 画像が登録されていません"
 
 
 # ── MapMeta ───────────────────────────────────────────────────────────────────
@@ -38,7 +41,7 @@ async def list_maps(
     total, maps = await MapRepository(db).get_all_maps(dataset.map_set_id, limit, offset)
     return PaginatedResponse(
         total=total, limit=limit, offset=offset,
-        items=[MapMetaResponse.model_validate(m) for m in maps],
+        items=[MapConverter.to_response(m) for m in maps],
     )
 
 
@@ -54,7 +57,7 @@ async def get_map(
     m = await MapRepository(db).get_map_by_token(dataset.map_set_id, token)
     if not m:
         raise HTTPException(status_code=404, detail="Map not found")
-    return MapMetaResponse.model_validate(m)
+    return MapConverter.to_response(m)
 
 
 # ── GeoJSON Layer ─────────────────────────────────────────────────────────────
@@ -80,20 +83,13 @@ async def get_map_geojson(
 
 # ── Basemap PNG ───────────────────────────────────────────────────────────────
 
-_BASEMAP_FILENAMES: dict[str, str] = {
-    "boston-seaport":           "36092f0b03a857c6a3403e25b4b7aab3.png",
-    "singapore-hollandvillage": "37819e65e09e5547b8a3ceaefba56bb2.png",
-    "singapore-onenorth":       "53992ee3023e5494b90c316c183be829.png",
-    "singapore-queenstown":     "93406b464a165eaba6d9de76ca09f5da.png",
-}
-
-# PNG は location 単位のファイル（map_set に依存しない）ためキーは location のまま
+# 配信元のファイルは map_meta.basemap_path（map_set ごとに別ファイルを指しうる）。
+# 同じファイルを指す map_set 間ではキャッシュを共有したいので、キーはパスにする。
 _basemap_cache: dict[str, bytes] = {}
 
 
-def _process_basemap(location: str) -> bytes:
-    filename = _BASEMAP_FILENAMES[location]
-    data = read_file(f"maps/{filename}")
+def _process_basemap(basemap_path: str) -> bytes:
+    data = read_file(basemap_path)
     Image.MAX_IMAGE_PIXELS = None  # trusted local files from NuScenes dataset
     img = Image.open(io.BytesIO(data))
     img.thumbnail((4096, 4096), Image.LANCZOS)
@@ -112,19 +108,28 @@ async def get_map_basemap(
         raise HTTPException(status_code=400, detail="Invalid location name")
     if dataset.map_set_id is None:
         raise HTTPException(status_code=404, detail=_NO_MAP_SET)
-    if not await MapRepository(db).has_location(dataset.map_set_id, location):
+
+    repo = MapRepository(db)
+    if not await repo.has_location(dataset.map_set_id, location):
         raise HTTPException(status_code=404, detail=_NO_LOCATION_MAP)
-    if location not in _BASEMAP_FILENAMES:
+
+    basemap_path = await repo.get_basemap_path(dataset.map_set_id, location)
+    if not basemap_path:
+        raise HTTPException(status_code=404, detail=_NO_BASEMAP_IMAGE)
+    # パスは DB 由来だが、配信時にもデータルート外を指していないことを確認する
+    try:
+        assert_within_dataroot(basemap_path)
+    except UnsafeBasemapPath:
         raise HTTPException(status_code=404, detail="Basemap not found")
 
-    if location not in _basemap_cache:
+    if basemap_path not in _basemap_cache:
         try:
-            _basemap_cache[location] = _process_basemap(location)
+            _basemap_cache[basemap_path] = _process_basemap(basemap_path)
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Basemap not found")
 
     return StreamingResponse(
-        io.BytesIO(_basemap_cache[location]),
+        io.BytesIO(_basemap_cache[basemap_path]),
         media_type="image/png",
         headers={"Cache-Control": "public, max-age=86400"},
     )

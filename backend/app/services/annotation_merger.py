@@ -5,6 +5,13 @@
   - 'add' edit から SampleAnnotation を合成 (synthesize_from_add)
   - 'delete' edit を考慮して結果から除外 (merge_annotations)
   - Instance + InstanceEdit のマージと nbr_annotations / first/last_annotation_token の動的計算
+
+dataset スコープについて:
+    このモジュールの関数は dataset_id を引数に取らない。すべて uuid5 で名前空間化済みの
+    単一 token（instance_token / sample_token / visibility_token 等）を起点にした引き当てで、
+    token はデータセットを跨いで衝突しない。かつ、呼び出し元（AnnotationRepository /
+    エンドポイント）が必ず dataset スコープ済みの token だけを渡す。
+    そのためここに dataset_id 条件を足しても冗長になるだけなので追加しない。
 """
 from typing import Sequence
 

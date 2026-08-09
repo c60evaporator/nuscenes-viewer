@@ -1,20 +1,19 @@
 import { useQuery } from '@tanstack/react-query'
-import { apiFetch } from './client'
+import { apiFetch, apiUrl } from './client'
 import { useViewerStore } from '@/store/viewerStore'
 import type { MapMeta, MapLayer, GeoJSONFeatureCollection } from '../types/map'
 import type { PaginatedResponse } from '../types/common'
 
-// マップは dataset が参照する map_set に属するため、maps 系 API は dataset_id 必須。
-// キャッシュがデータセットをまたいで再利用されないよう queryKey にも必ず含める。
+// dataset_id のクエリ付与は apiFetch / apiUrl が一元的に行う（api/client.ts）。
+// ここで手書きはしないが、キャッシュがデータセットをまたいで再利用されないよう
+// queryKey には必ず datasetId を含める。
 
 /** ベースマップ画像の queryOptions（useBasemap と動画生成プリフェッチでキー共有） */
 export function basemapQueryOptions(datasetId: string, location: string) {
   return {
     queryKey: ['basemap', datasetId, location] as const,
     queryFn: async () => {
-      const res = await fetch(
-        `/api/v1/maps/${location}/basemap?dataset_id=${encodeURIComponent(datasetId)}`,
-      )
+      const res = await fetch(apiUrl(`/maps/${location}/basemap`))
       if (!res.ok) throw new Error('basemap fetch failed')
       const blob = await res.blob()
       return createImageBitmap(blob)
@@ -41,9 +40,7 @@ export function useMaps(params?: { limit?: number; offset?: number }) {
   return useQuery({
     queryKey: ['maps', datasetId, limit, offset],
     queryFn:  () =>
-      apiFetch<PaginatedResponse<MapMeta>>(
-        `/maps?dataset_id=${encodeURIComponent(datasetId ?? '')}&limit=${limit}&offset=${offset}`,
-      ),
+      apiFetch<PaginatedResponse<MapMeta>>(`/maps?limit=${limit}&offset=${offset}`),
     enabled: !!datasetId,
   })
 }
@@ -54,9 +51,7 @@ export function useMapByLocation(location: string | null) {
   return useQuery({
     queryKey: ['map-by-location', datasetId, location],
     queryFn:  async () => {
-      const res = await apiFetch<PaginatedResponse<MapMeta>>(
-        `/maps?dataset_id=${encodeURIComponent(datasetId ?? '')}&limit=100&offset=0`,
-      )
+      const res = await apiFetch<PaginatedResponse<MapMeta>>('/maps?limit=100&offset=0')
       return res.items.find((m) => m.location === location) ?? null
     },
     enabled: !!location && !!datasetId,
@@ -72,9 +67,7 @@ export function mapGeoJSONQueryOptions(
   return {
     queryKey: ['map-geojson', datasetId, mapToken, layer] as const,
     queryFn:  () =>
-      apiFetch<GeoJSONFeatureCollection>(
-        `/maps/${mapToken}/geojson?layer=${layer}&dataset_id=${encodeURIComponent(datasetId)}`,
-      ),
+      apiFetch<GeoJSONFeatureCollection>(`/maps/${mapToken}/geojson?layer=${layer}`),
     staleTime: 5 * 60 * 1000,
   }
 }

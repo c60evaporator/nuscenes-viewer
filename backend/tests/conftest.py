@@ -28,6 +28,18 @@ _TEST_DATASET_ID = "00000000-0000-4000-8000-0000000000ff"
 _TEST_MAP_SET_ID = "00000000-0000-4000-8000-0000000000fe"
 # マップ未紐付け（map_set_id が NULL）のデータセット
 _NOMAP_DATASET_ID = "00000000-0000-4000-8000-0000000000fc"
+# cross-dataset ガード検証用の 2 つ目のデータセット
+_OTHER_DATASET_ID = "00000000-0000-4000-8000-0000000000fb"
+
+
+def api_url(path: str, dataset_id: str = _TEST_DATASET_ID) -> str:
+    """読み取り API は dataset_id 必須。テストからは常にこのヘルパーで組み立てる。
+
+    dataset_id を省略したときの挙動（422）を検証するテストだけは、
+    このヘルパーを使わず生のパスを渡すこと。
+    """
+    sep = "&" if "?" in path else "?"
+    return f"{path}{sep}dataset_id={dataset_id}"
 
 # POST /scenes/import に渡す token は source 空間。DB 上の sensors.token は
 # 名前空間化後の値になるため、fixture でも同じ変換規則で作る。
@@ -124,8 +136,12 @@ async def db_session():
 
 
 @pytest.fixture
-async def client(db_session: AsyncSession):
-    """dependency_override で db_session を注入した AsyncClient。"""
+async def client(db_session: AsyncSession, dataset: dict[str, str]):
+    """dependency_override で db_session を注入した AsyncClient。
+
+    読み取り API は dataset_id 必須（存在しない ID は 404）なので、
+    api_url() の既定値 _TEST_DATASET_ID が常に解決できるよう dataset に依存する。
+    """
     async def _override():
         yield db_session
 
@@ -178,6 +194,21 @@ async def dataset_without_map_set(db_session: AsyncSession) -> str:
         dataset_type="nuscenes",
         version="v1.0-test",
         map_set_id=None,
+    )
+    db_session.add(ds)
+    await db_session.flush()
+    return ds.id
+
+
+@pytest.fixture
+async def other_dataset(db_session: AsyncSession, dataset: dict[str, str]) -> str:
+    """cross-dataset ガード検証用の 2 つ目の Dataset（同じ map_set を参照）。ID を返す。"""
+    ds = Dataset(
+        id=_OTHER_DATASET_ID,
+        name="test-dataset-other",
+        dataset_type="nuscenes",
+        version="v1.0-test",
+        map_set_id=dataset["map_set_id"],
     )
     db_session.add(ds)
     await db_session.flush()
@@ -450,9 +481,24 @@ async def lidar_priority_scene(db_session: AsyncSession, dataset: dict[str, str]
     return scene
 
 
+# 実データ由来の fixture は token と一緒に **その行の dataset_id** を返す。
+# 読み取り API が dataset スコープ化されたため、固定の _TEST_DATASET_ID では 404 になる。
+
 @pytest.fixture
-async def real_lidar_sample_data_token(db_session: AsyncSession) -> str:
-    """実際の .pcd.bin ファイルが存在する LIDAR_TOP SampleData のトークンを返す。
+async def real_dataset_id(db_session: AsyncSession) -> str:
+    """実 NuScenes データ（アノテーション付き）を持つデータセットの ID を返す。
+
+    データが無い環境（CI: alembic upgrade head のみ）では pytest.skip する。
+    """
+    result = await db_session.execute(select(SampleAnnotation.dataset_id).limit(1))
+    dataset_id = result.scalar_one_or_none()
+    if dataset_id is None:
+        pytest.skip("No SampleAnnotation in DB")
+    return dataset_id
+
+@pytest.fixture
+async def real_lidar_sample_data(db_session: AsyncSession) -> tuple[str, str]:
+    """実際の .pcd.bin がある LIDAR_TOP SampleData の (token, dataset_id) を返す。
 
     ファイルが存在しない環境では pytest.skip() でスキップする。
     """
@@ -472,12 +518,12 @@ async def real_lidar_sample_data_token(db_session: AsyncSession) -> str:
     path = Path(settings.NUSCENES_DATAROOT) / sd.filename
     if not path.exists():
         pytest.skip(f"LiDAR file not found: {path}")
-    return sd.token
+    return sd.token, sd.dataset_id
 
 
 @pytest.fixture
-async def real_camera_sample_data_token(db_session: AsyncSession) -> str:
-    """実際の jpg ファイルが存在する CAM_FRONT SampleData のトークンを返す。
+async def real_camera_sample_data(db_session: AsyncSession) -> tuple[str, str]:
+    """実際の jpg がある CAM_FRONT SampleData の (token, dataset_id) を返す。
 
     ファイルが存在しない環境では pytest.skip() でスキップする。
     """
@@ -498,17 +544,17 @@ async def real_camera_sample_data_token(db_session: AsyncSession) -> str:
     path = Path(settings.NUSCENES_DATAROOT) / sd.filename
     if not path.exists():
         pytest.skip(f"Camera file not found: {path}")
-    return sd.token
+    return sd.token, sd.dataset_id
 
 
 @pytest.fixture
-async def real_keyframe_sample_token(db_session: AsyncSession) -> str:
-    """カメラ is_key_frame SampleData を持つ Sample のトークンを返す。
+async def real_keyframe_sample(db_session: AsyncSession) -> tuple[str, str]:
+    """カメラ is_key_frame SampleData を持つ Sample の (token, dataset_id) を返す。
 
     sensor-data エンドポイントのテストで使用。
     """
     result = await db_session.execute(
-        select(SampleData.sample_token)
+        select(SampleData.sample_token, SampleData.dataset_id)
         .join(CalibratedSensor, SampleData.calibrated_sensor_token == CalibratedSensor.token)
         .join(Sensor, CalibratedSensor.sensor_token == Sensor.token)
         .where(
@@ -517,25 +563,25 @@ async def real_keyframe_sample_token(db_session: AsyncSession) -> str:
         )
         .limit(1)
     )
-    token = result.scalar_one_or_none()
-    if token is None:
+    row = result.first()
+    if row is None:
         pytest.skip("No key frame sample with camera SampleData in DB")
-    return token
+    return row[0], row[1]
 
 
 @pytest.fixture
-async def real_instance_and_sample(db_session: AsyncSession) -> tuple[str, str]:
-    """DB から 1 件の SampleAnnotation を選び (instance_token, sample_token) を返す。"""
+async def real_instance_and_sample(db_session: AsyncSession) -> tuple[str, str, str]:
+    """DB から 1 件の SampleAnnotation を選び (instance_token, sample_token, dataset_id) を返す。"""
     result = await db_session.execute(select(SampleAnnotation).limit(1))
     ann = result.scalar_one_or_none()
     if ann is None:
         pytest.skip("No SampleAnnotation in DB")
-    return ann.instance_token, ann.sample_token
+    return ann.instance_token, ann.sample_token, ann.dataset_id
 
 
 @pytest.fixture
-async def real_instance_data(db_session: AsyncSession) -> tuple[str, str]:
-    """DB から 1 件の SampleAnnotation を選び (instance_token, scene_token) を返す。
+async def real_instance_data(db_session: AsyncSession) -> tuple[str, str, str]:
+    """DB から 1 件の SampleAnnotation を選び (instance_token, scene_token, dataset_id) を返す。
 
     GET /instances と GET /instances/{token} のフィルタテストで使用。
     """
@@ -549,7 +595,7 @@ async def real_instance_data(db_session: AsyncSession) -> tuple[str, str]:
     sample = sample_result.scalar_one_or_none()
     if sample is None:
         pytest.skip("No Sample found for the annotation")
-    return ann.instance_token, sample.scene_token
+    return ann.instance_token, sample.scene_token, ann.dataset_id
 
 
 @pytest.fixture

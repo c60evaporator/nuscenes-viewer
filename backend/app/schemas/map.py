@@ -11,6 +11,11 @@ class MapMetaResponse(BaseModel):
     location: str
     version: str
     canvas_edge: list  # [width_m, height_m]
+    # GPS 原点（マップ南西端）。正は backend/config/settings.yml の map_origins で、
+    # DB カラムではなく converters/map.py がレスポンス生成時に解決する。
+    # settings.yml に未登録の location では null。
+    origin_lat: float | None = None
+    origin_lon: float | None = None
 
 
 class GeoJSONGeometry(BaseModel):

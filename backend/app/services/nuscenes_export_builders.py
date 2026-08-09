@@ -1,7 +1,12 @@
 """nuScenes 形式 JSON エクスポート用 builder 関数群.
 
 各関数は対応する JSON ファイル 1 件分のレコードリストを返す.
-scene_token を受け取る関数はそのシーン分のみを出力する. None の場合は全件.
+scene_token を受け取る関数はそのシーン分のみを出力する. None の場合は
+「その dataset の全件」（全データセットではない）.
+
+全関数が dataset_id を必須で受け取り, データ系テーブルはそれで絞る.
+マップ系（map.json）だけは dataset ではなく dataset が参照する map_set に属するため,
+map_set_id で絞る（未紐付けなら空リスト）.
 """
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,18 +21,18 @@ from app.models.sensor import CalibratedSensor, EgoPose, SampleData, Sensor
 # ── 内部ユーティリティ ──────────────────────────────────────────────────────────
 
 async def _get_filtered_scenes(
-    db: AsyncSession, scene_token: str | None
+    db: AsyncSession, scene_token: str | None, dataset_id: str
 ) -> list[Scene]:
-    stmt = select(Scene)
+    stmt = select(Scene).where(Scene.dataset_id == dataset_id)
     if scene_token is not None:
         stmt = stmt.where(Scene.token == scene_token)
     return list((await db.execute(stmt)).scalars().all())
 
 # ── 静的データ（scene_token 依存なし） ────────────────────────────────────────
 
-async def build_category_records(db: AsyncSession) -> list[dict]:
-    """category.json: 全カテゴリ."""
-    result = await db.execute(select(Category))
+async def build_category_records(db: AsyncSession, dataset_id: str) -> list[dict]:
+    """category.json: そのデータセットの全カテゴリ."""
+    result = await db.execute(select(Category).where(Category.dataset_id == dataset_id))
     return [
         {
             'token':       c.token,
@@ -38,9 +43,9 @@ async def build_category_records(db: AsyncSession) -> list[dict]:
     ]
 
 
-async def build_attribute_records(db: AsyncSession) -> list[dict]:
-    """attribute.json: 全属性."""
-    result = await db.execute(select(Attribute))
+async def build_attribute_records(db: AsyncSession, dataset_id: str) -> list[dict]:
+    """attribute.json: そのデータセットの全属性."""
+    result = await db.execute(select(Attribute).where(Attribute.dataset_id == dataset_id))
     return [
         {
             'token':       a.token,
@@ -51,9 +56,9 @@ async def build_attribute_records(db: AsyncSession) -> list[dict]:
     ]
 
 
-async def build_visibility_records(db: AsyncSession) -> list[dict]:
-    """visibility.json: 全可視性レベル."""
-    result = await db.execute(select(Visibility))
+async def build_visibility_records(db: AsyncSession, dataset_id: str) -> list[dict]:
+    """visibility.json: そのデータセットの全可視性レベル."""
+    result = await db.execute(select(Visibility).where(Visibility.dataset_id == dataset_id))
     return [
         {
             'token':       v.token,
@@ -64,9 +69,9 @@ async def build_visibility_records(db: AsyncSession) -> list[dict]:
     ]
 
 
-async def build_sensor_records(db: AsyncSession) -> list[dict]:
-    """sensor.json: 全センサー."""
-    result = await db.execute(select(Sensor))
+async def build_sensor_records(db: AsyncSession, dataset_id: str) -> list[dict]:
+    """sensor.json: そのデータセットの全センサー."""
+    result = await db.execute(select(Sensor).where(Sensor.dataset_id == dataset_id))
     return [
         {
             'token':    s.token,
@@ -80,10 +85,10 @@ async def build_sensor_records(db: AsyncSession) -> list[dict]:
 # ── シーン関連データ ────────────────────────────────────────────────────────────
 
 async def build_scene_records(
-    db: AsyncSession, scene_token: str | None
+    db: AsyncSession, scene_token: str | None, dataset_id: str
 ) -> list[dict]:
     """scene.json."""
-    scenes = await _get_filtered_scenes(db, scene_token)
+    scenes = await _get_filtered_scenes(db, scene_token, dataset_id)
     return [
         {
             'token':              s.token,
@@ -99,19 +104,17 @@ async def build_scene_records(
 
 
 async def build_log_records(
-    db: AsyncSession, scene_token: str | None
+    db: AsyncSession, scene_token: str | None, dataset_id: str
 ) -> list[dict]:
     """log.json. scene_token 指定時はそのシーンの log のみ."""
-    if scene_token is None:
-        result = await db.execute(select(Log))
-        logs = list(result.scalars().all())
-    else:
-        scenes    = await _get_filtered_scenes(db, scene_token)
+    stmt = select(Log).where(Log.dataset_id == dataset_id)
+    if scene_token is not None:
+        scenes     = await _get_filtered_scenes(db, scene_token, dataset_id)
         log_tokens = {s.log_token for s in scenes}
         if not log_tokens:
             return []
-        result = await db.execute(select(Log).where(Log.token.in_(log_tokens)))
-        logs = list(result.scalars().all())
+        stmt = stmt.where(Log.token.in_(log_tokens))
+    logs = list((await db.execute(stmt)).scalars().all())
 
     return [
         {
@@ -126,10 +129,10 @@ async def build_log_records(
 
 
 async def build_sample_records(
-    db: AsyncSession, scene_token: str | None
+    db: AsyncSession, scene_token: str | None, dataset_id: str
 ) -> list[dict]:
     """sample.json."""
-    stmt = select(Sample)
+    stmt = select(Sample).where(Sample.dataset_id == dataset_id)
     if scene_token is not None:
         stmt = stmt.where(Sample.scene_token == scene_token)
     samples = list((await db.execute(stmt)).scalars().all())
@@ -147,14 +150,17 @@ async def build_sample_records(
 
 
 async def build_sample_data_records(
-    db: AsyncSession, scene_token: str | None
+    db: AsyncSession, scene_token: str | None, dataset_id: str
 ) -> list[dict]:
     """sample_data.json."""
-    stmt = select(SampleData)
+    stmt = select(SampleData).where(SampleData.dataset_id == dataset_id)
     if scene_token is not None:
         sample_tokens = list(
             (await db.execute(
-                select(Sample.token).where(Sample.scene_token == scene_token)
+                select(Sample.token).where(
+                    Sample.scene_token == scene_token,
+                    Sample.dataset_id == dataset_id,
+                )
             )).scalars().all()
         )
         if not sample_tokens:
@@ -182,23 +188,22 @@ async def build_sample_data_records(
 
 
 async def build_calibrated_sensor_records(
-    db: AsyncSession, scene_token: str | None
+    db: AsyncSession, scene_token: str | None, dataset_id: str
 ) -> list[dict]:
     """calibrated_sensor.json. scene_token 指定時はそのシーンで使われたもののみ."""
-    if scene_token is None:
-        result = await db.execute(select(CalibratedSensor))
-        cs_list = list(result.scalars().all())
-    else:
+    stmt = select(CalibratedSensor).where(CalibratedSensor.dataset_id == dataset_id)
+    if scene_token is not None:
         # json型カラムはDISTINCTできないため、tokenのみをサブクエリで絞り込む
+        # 起点は Sample（そこから辿る sample_data / calibrated_sensors も同一 dataset）
         token_subq = (
             select(CalibratedSensor.token)
             .join(SampleData, SampleData.calibrated_sensor_token == CalibratedSensor.token)
             .join(Sample,     SampleData.sample_token             == Sample.token)
-            .where(Sample.scene_token == scene_token)
+            .where(Sample.scene_token == scene_token, Sample.dataset_id == dataset_id)
             .distinct()
         )
-        stmt = select(CalibratedSensor).where(CalibratedSensor.token.in_(token_subq))
-        cs_list = list((await db.execute(stmt)).scalars().all())
+        stmt = stmt.where(CalibratedSensor.token.in_(token_subq))
+    cs_list = list((await db.execute(stmt)).scalars().all())
 
     return [
         {
@@ -213,23 +218,22 @@ async def build_calibrated_sensor_records(
 
 
 async def build_ego_pose_records(
-    db: AsyncSession, scene_token: str | None
+    db: AsyncSession, scene_token: str | None, dataset_id: str
 ) -> list[dict]:
     """ego_pose.json."""
-    if scene_token is None:
-        result = await db.execute(select(EgoPose))
-        ep_list = list(result.scalars().all())
-    else:
+    stmt = select(EgoPose).where(EgoPose.dataset_id == dataset_id)
+    if scene_token is not None:
         # json型カラムはDISTINCTできないため、tokenのみをサブクエリで絞り込む
+        # 起点は Sample（そこから辿る sample_data / ego_poses も同一 dataset）
         token_subq = (
             select(EgoPose.token)
             .join(SampleData, SampleData.ego_pose_token == EgoPose.token)
             .join(Sample,     SampleData.sample_token   == Sample.token)
-            .where(Sample.scene_token == scene_token)
+            .where(Sample.scene_token == scene_token, Sample.dataset_id == dataset_id)
             .distinct()
         )
-        stmt = select(EgoPose).where(EgoPose.token.in_(token_subq))
-        ep_list = list((await db.execute(stmt)).scalars().all())
+        stmt = stmt.where(EgoPose.token.in_(token_subq))
+    ep_list = list((await db.execute(stmt)).scalars().all())
 
     return [
         {
@@ -243,19 +247,30 @@ async def build_ego_pose_records(
 
 
 async def build_map_records(
-    db: AsyncSession, scene_token: str | None
+    db: AsyncSession,
+    scene_token: str | None,
+    dataset_id: str,
+    map_set_id: str | None,
 ) -> list[dict]:
     """map.json.
 
     nuScenes 形式: {token, log_tokens, category='semantic_prior', filename=...}
     MapMeta から再構築し, location → log_tokens の逆引きを行う.
+
+    マップは dataset ではなく map_set に属するため map_set_id で絞る。
+    マップ未紐付け（map_set_id が None）のデータセットでは空リストを返す。
     """
-    result = await db.execute(select(MapMeta))
+    if map_set_id is None:
+        return []
+
+    result = await db.execute(
+        select(MapMeta).where(MapMeta.map_set_id == map_set_id)
+    )
     map_metas = list(result.scalars().all())
 
-    log_stmt = select(Log)
+    log_stmt = select(Log).where(Log.dataset_id == dataset_id)
     if scene_token is not None:
-        scenes    = await _get_filtered_scenes(db, scene_token)
+        scenes        = await _get_filtered_scenes(db, scene_token, dataset_id)
         log_token_set = {s.log_token for s in scenes}
         if not log_token_set:
             return []
@@ -285,21 +300,24 @@ async def build_map_records(
 # ── 動的データ（マージ反映） ────────────────────────────────────────────────────
 
 async def build_instance_records(
-    db: AsyncSession, scene_token: str | None
+    db: AsyncSession, scene_token: str | None, dataset_id: str
 ) -> list[dict]:
     """instance.json. バッチクエリで N+1 を回避.
 
     元 Instance テーブル + InstanceEdit テーブル両方を含む.
-    
+
     nbr_annotations / first/last_annotation_token は全 annotation を 1 クエリで取得し,
     Python 内で instance ごとに集計する.
-    
+
     scene_token 指定時はそのシーンに annotation がある instance のみ出力.
     """
     # 1. scene_token 指定時, 対象 sample_token の集合を取得
     sample_tokens: set[str] | None = None
     if scene_token is not None:
-        sample_stmt = select(Sample.token).where(Sample.scene_token == scene_token)
+        sample_stmt = select(Sample.token).where(
+            Sample.scene_token == scene_token,
+            Sample.dataset_id == dataset_id,
+        )
         sample_tokens = set(
             (await db.execute(sample_stmt)).scalars().all()
         )
@@ -307,6 +325,7 @@ async def build_instance_records(
             return []
 
     # 2. 全 SampleAnnotation を 1 クエリで取得 (instance_token, token, timestamp)
+    #    起点は SampleAnnotation（JOIN 先の samples には条件を付けない）
     base_stmt = (
         select(
             SampleAnnotation.token,
@@ -314,13 +333,18 @@ async def build_instance_records(
             Sample.timestamp,
         )
         .join(Sample, Sample.token == SampleAnnotation.sample_token)
+        .where(SampleAnnotation.dataset_id == dataset_id)
     )
     if sample_tokens is not None:
         base_stmt = base_stmt.where(SampleAnnotation.sample_token.in_(sample_tokens))
     base_rows = list((await db.execute(base_stmt)).all())
 
     # 3. 全 AnnotationEdit を 1 クエリで取得
-    edits_result = await db.execute(select(AnnotationEdit))
+    #    base（sample_annotations）と同じ dataset で絞らないと他データセットの
+    #    編集差分（delete / add）が混入する
+    edits_result = await db.execute(
+        select(AnnotationEdit).where(AnnotationEdit.dataset_id == dataset_id)
+    )
     edits = list(edits_result.scalars().all())
 
     # 4. delete された base_token の集合
@@ -337,7 +361,8 @@ async def build_instance_records(
     sample_ts_map: dict[str, int] = {}
     if add_sample_token_list:
         ts_stmt = select(Sample.token, Sample.timestamp).where(
-            Sample.token.in_(add_sample_token_list)
+            Sample.token.in_(add_sample_token_list),
+            Sample.dataset_id == dataset_id,
         )
         sample_ts_map = {
             row[0]: row[1] for row in (await db.execute(ts_stmt)).all()
@@ -367,10 +392,12 @@ async def build_instance_records(
     # 7. 全 Instance + InstanceEdit を取得 (token, category_token のみ)
     inst_result = await db.execute(
         select(Instance.token, Instance.category_token)
+        .where(Instance.dataset_id == dataset_id)
     )
     instances: list[tuple[str, str]] = list(inst_result.all())
     ie_result = await db.execute(
         select(InstanceEdit.token, InstanceEdit.category_token)
+        .where(InstanceEdit.dataset_id == dataset_id)
     )
     instances += list(ie_result.all())
 
@@ -392,7 +419,7 @@ async def build_instance_records(
 
 
 async def build_sample_annotation_records(
-    db: AsyncSession, scene_token: str | None
+    db: AsyncSession, scene_token: str | None, dataset_id: str
 ) -> list[dict]:
     """sample_annotation.json.
 
@@ -400,7 +427,7 @@ async def build_sample_annotation_records(
     """
     from app.repositories.annotation import AnnotationRepository
 
-    stmt = select(Sample)
+    stmt = select(Sample).where(Sample.dataset_id == dataset_id)
     if scene_token is not None:
         stmt = stmt.where(Sample.scene_token == scene_token)
     samples = list((await db.execute(stmt)).scalars().all())
@@ -408,7 +435,7 @@ async def build_sample_annotation_records(
     repo    = AnnotationRepository(db)
     records: list[dict] = []
     for sample in samples:
-        for ann in await repo.get_by_sample(sample.token):
+        for ann in await repo.get_by_sample(sample.token, dataset_id):
             records.append({
                 'token':            ann.token,
                 'sample_token':     ann.sample_token,

@@ -12,6 +12,7 @@ from app.models.annotation_edit import AnnotationEdit, InstanceEdit
 from app.models.scene import Log, Scene
 from app.models.sensor import CalibratedSensor, EgoPose
 from tests.integration.test_api_scene_import import _db_token, _make_payload, _post_import
+from tests.conftest import api_url
 
 _P = "test-scndel"
 
@@ -33,7 +34,7 @@ class TestSceneDeleteSuccess:
         await _import(client, payload, ref_data["dataset_id"])
         scene_token = _db_token(ref_data["dataset_id"], payload["scene.json"][0]["token"])
 
-        res = await client.delete(f"/api/v1/scenes/{scene_token}")
+        res = await client.delete(api_url(f"/api/v1/scenes/{scene_token}"))
         assert res.status_code == 200, res.text
         body = res.json()
         assert body["deleted_scene_token"] == scene_token
@@ -45,7 +46,7 @@ class TestSceneDeleteSuccess:
         }
 
         # scene 本体と孤児（ego_pose / cs / log）が消えていること
-        assert (await client.get(f"/api/v1/scenes/{scene_token}")).status_code == 404
+        assert (await client.get(api_url(f"/api/v1/scenes/{scene_token}"))).status_code == 404
         assert not await _exists(db_session, EgoPose,
                                  _db_token(ref_data["dataset_id"], payload["ego_pose.json"][0]["token"]))
         assert not await _exists(db_session, CalibratedSensor,
@@ -74,14 +75,14 @@ class TestSceneDeleteSuccess:
 
         # 1 scene 目を削除 → cs / log はまだ scene2 から参照されているので残る
         res1 = await client.delete(
-            f"/api/v1/scenes/{_db_token(ref_data['dataset_id'], payload1['scene.json'][0]['token'])}")
+            api_url(f"/api/v1/scenes/{_db_token(ref_data['dataset_id'], payload1['scene.json'][0]['token'])}"))
         assert res1.status_code == 200, res1.text
         assert res1.json()["deleted_counts"]["calibrated_sensor"] == 0
         assert res1.json()["deleted_counts"]["log"] == 0
 
         # 2 scene 目を削除 → 孤児になった cs / log も消える
         res2 = await client.delete(
-            f"/api/v1/scenes/{_db_token(ref_data['dataset_id'], payload2['scene.json'][0]['token'])}")
+            api_url(f"/api/v1/scenes/{_db_token(ref_data['dataset_id'], payload2['scene.json'][0]['token'])}"))
         assert res2.status_code == 200, res2.text
         assert res2.json()["deleted_counts"]["calibrated_sensor"] == 1
         assert res2.json()["deleted_counts"]["log"] == 1
@@ -93,7 +94,7 @@ class TestSceneDeleteSuccess:
         payload = _make_payload(ref_data["location"], ref_data["sensor_token"], suffix="re1")
         await _import(client, payload, ref_data["dataset_id"])
         res = await client.delete(
-            f"/api/v1/scenes/{_db_token(ref_data['dataset_id'], payload['scene.json'][0]['token'])}")
+            api_url(f"/api/v1/scenes/{_db_token(ref_data['dataset_id'], payload['scene.json'][0]['token'])}"))
         assert res.status_code == 200, res.text
         # token 重複エラー（422）にならず再投入できること
         await _import(client, payload, ref_data["dataset_id"])
@@ -122,7 +123,7 @@ class TestSceneDeleteSuccess:
         ))
         await db_session.flush()
 
-        res = await client.delete(f"/api/v1/scenes/{scene_token}")
+        res = await client.delete(api_url(f"/api/v1/scenes/{scene_token}"))
         assert res.status_code == 200, res.text
         assert res.json()["deleted_counts"]["annotation_edits"] == 1
         assert res.json()["deleted_counts"]["instance_edits"] == 1
@@ -132,7 +133,7 @@ class TestSceneDeleteSuccess:
 
 class TestSceneDeleteErrors:
     async def test_delete_nonexistent_scene(self, client: AsyncClient):
-        res = await client.delete(f"/api/v1/scenes/{_P}-no-such-scene")
+        res = await client.delete(api_url(f"/api/v1/scenes/{_P}-no-such-scene"))
         assert res.status_code == 404
 
     async def test_delete_initial_scene_forbidden(
@@ -151,6 +152,6 @@ class TestSceneDeleteErrors:
         db_session.add(scene)   # is_user_created は server_default の false
         await db_session.flush()
 
-        res = await client.delete(f"/api/v1/scenes/{scene.token}")
+        res = await client.delete(api_url(f"/api/v1/scenes/{scene.token}"))
         assert res.status_code == 403
         assert await _exists(db_session, Scene, scene.token)

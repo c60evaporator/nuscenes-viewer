@@ -6,6 +6,10 @@ export interface MapMeta {
   location:    string          // 'boston-seaport' など
   version:     string
   canvas_edge: number[]        // [width_m, height_m]
+  // マップ南西端の GPS 原点。バックエンドが config/settings.yml の map_origins から
+  // 解決して返す。未登録 location では null（座標変換はフィット投影にフォールバック）
+  origin_lat:  number | null
+  origin_lon:  number | null
 }
 
 // マップレイヤー種別（MapLayer enum に対応）

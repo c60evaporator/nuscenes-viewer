@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
-import { useBasemap } from '@/api/maps'
+import { useBasemap, useMapByLocation } from '@/api/maps'
 import { WAYPOINTS } from '@/config/settings'
 import { drawEgoPoses, drawEgoPosesBackground, hitTestEgoPoseGroups } from '@/lib/canvasUtils'
 import { makeMapProjection } from '@/lib/coordinateUtils'
@@ -41,7 +41,9 @@ export default function MapCanvas({
   const [isDragging, setIsDragging]   = useState(false)
   const [isHoveringGroup, setIsHoveringGroup] = useState(false)
   const [containerSize, setContainerSize] = useState({ w: 0, h: 0 })
-  const { data: bitmap } = useBasemap(location)
+  const { data: bitmap }  = useBasemap(location)
+  // canvas_edge（投影の基準）は GET /maps 由来。取得できなければフィット投影になる
+  const { data: mapMeta } = useMapByLocation(location)
   const [pendingReset, setPendingReset] = useState(false)
 
   // basemap が取れない（マップ未紐付け / この location のマップが未登録）場合は
@@ -54,13 +56,13 @@ export default function MapCanvas({
   // basemap なしのときは ego pose の範囲を canvas にフィットさせる投影を使う
   const project = useMemo(
     () => makeMapProjection(
-      bitmap ? location : null,
+      bitmap ? mapMeta ?? null : null,
       [
         ...egoPoses.map((p) => p.translation),
         ...(backgroundEgoPoseGroups ?? []).flatMap((g) => g.map((p) => p.translation)),
       ],
     ),
-    [bitmap, location, egoPoses, backgroundEgoPoseGroups],
+    [bitmap, mapMeta, egoPoses, backgroundEgoPoseGroups],
   )
 
   // zoom を ref でも保持（centerPoint effect から stale closure なしで参照するため）

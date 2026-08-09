@@ -7,7 +7,7 @@ import { mapGeoJSONQueryOptions } from '@/api/maps'
 import { useMapLayerStore, ALL_MAP_LAYERS } from '@/store/mapLayerStore'
 import { useViewerStore } from '@/store/viewerStore'
 import type { CalibratedSensor, EgoPosePoint, SensorDataMap } from '@/types/sensor'
-import type { GeoJSONFeatureCollection, GeoJSONMapFeature, MapLayer } from '@/types/map'
+import type { GeoJSONFeatureCollection, GeoJSONMapFeature, MapLayer, MapMeta } from '@/types/map'
 
 const H_SEP = 'h-1 bg-[#374151] hover:bg-blue-400 cursor-row-resize transition-colors'
 const V_SEP = 'w-1 bg-[#374151] hover:bg-blue-400 cursor-col-resize transition-colors'
@@ -19,6 +19,7 @@ interface SampleMapViewerProps {
   egoPose:             EgoPosePoint | undefined
   mapToken:            string | null
   location:            string | null
+  mapMeta:             MapMeta | null   // canvas_edge / GPS 原点（GET /maps 由来）
   onFeatureClick:      (feature: GeoJSONMapFeature, layer: MapLayer) => void
   selectedFeature?:    GeoJSONMapFeature | null
   selectedLayer?:      MapLayer | null
@@ -41,6 +42,7 @@ export default function SampleMapViewer({
   egoPose,
   mapToken,
   location,
+  mapMeta,
   onFeatureClick,
   selectedFeature,
   selectedLayer,
@@ -90,6 +92,7 @@ export default function SampleMapViewer({
               selectedFeature={selectedFeature ?? null}
               mapLayerData={mapLayerData}
               location={location}
+              mapMeta={mapMeta}
               className="w-full h-full"
             />
           ) : isLidar && sensorBrief ? (
@@ -122,6 +125,7 @@ export default function SampleMapViewer({
               <MapViewer
                 mapToken={mapToken}
                 location={location}
+                mapMeta={mapMeta}
                 onFeatureClick={onFeatureClick}
                 selectedFeature={selectedFeature ?? null}
                 selectedLayer={selectedLayer ?? null}

@@ -36,6 +36,7 @@ interface AnnotationPageProps {
 }
 
 export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPageProps) {
+  const currentDatasetId        = useViewerStore((s) => s.currentDatasetId)
   const currentMapLocation      = useViewerStore((s) => s.currentMapLocation)
   const currentInstanceToken    = useViewerStore((s) => s.currentInstanceToken)
   const lockedSceneToken        = useNavigationStore((s) => s.lockedSceneToken)
@@ -90,6 +91,19 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
       .filter((s) => locationLogTokens.has(s.log_token))
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [scenesData, locationLogTokens])
+
+  // データセット変更時にリセット（派生 state）
+  // 前データセットの token は新データセットには存在しないため、
+  // location 変更時と違いロックの有無に関わらず必ずリセットする
+  const [prevDatasetId, setPrevDatasetId] = useState(currentDatasetId)
+  if (prevDatasetId !== currentDatasetId) {
+    setPrevDatasetId(currentDatasetId)
+    setSelectedSceneToken(null)
+    setSelectedSampleToken(null)
+    setSelectedInstanceToken(null)
+    setListSelectedSampleToken(null)
+    setListSelectedInstanceToken(null)
+  }
 
   // location 変更時にリセット（派生 state）
   const [prevMapLocation, setPrevMapLocation] = useState(currentMapLocation)

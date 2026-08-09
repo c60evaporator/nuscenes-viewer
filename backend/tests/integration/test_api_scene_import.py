@@ -16,6 +16,7 @@ from app.json_conversion.tokens import make_token_mapper
 from app.models.dataset import Dataset
 from app.models.map import MapMeta
 from app.models.sensor import Sensor
+from tests.conftest import api_url
 
 _P = "test-scnimp"   # 既存 DB の 32-hex token と衝突しない prefix
 
@@ -115,12 +116,14 @@ class TestSceneImportSuccess:
 
         # scene が is_user_created=true で登録されていること（token は名前空間化済み）
         scene_token = _db_token(ref_data["dataset_id"], payload["scene.json"][0]["token"])
-        res2 = await client.get(f"/api/v1/scenes/{scene_token}")
+        res2 = await client.get(api_url(f"/api/v1/scenes/{scene_token}", ref_data["dataset_id"]))
         assert res2.status_code == 200
         assert res2.json()["is_user_created"] is True
 
         # samples の prev/next チェーンが補完されていること
-        res3 = await client.get(f"/api/v1/scenes/{scene_token}/samples")
+        res3 = await client.get(
+            api_url(f"/api/v1/scenes/{scene_token}/samples", ref_data["dataset_id"])
+        )
         samples = sorted(res3.json(), key=lambda s: s["timestamp"])
         assert len(samples) == 2
         assert samples[0]["next"] == samples[1]["token"]
@@ -159,7 +162,7 @@ class TestSceneImportSuccess:
         assert body["imported_counts"]["scenes"] == 1
         # DB には入っていない
         scene_token = _db_token(ref_data["dataset_id"], payload["scene.json"][0]["token"])
-        res2 = await client.get(f"/api/v1/scenes/{scene_token}")
+        res2 = await client.get(api_url(f"/api/v1/scenes/{scene_token}", ref_data["dataset_id"]))
         assert res2.status_code == 404
 
     async def test_same_payload_into_two_datasets(
@@ -203,8 +206,14 @@ class TestSceneImportSuccess:
         token1 = _db_token(ref_data["dataset_id"], src)
         token2 = _db_token(other.id, src)
         assert token1 != token2
-        assert (await client.get(f"/api/v1/scenes/{token1}")).status_code == 200
-        assert (await client.get(f"/api/v1/scenes/{token2}")).status_code == 200
+        assert (await client.get(
+            api_url(f"/api/v1/scenes/{token1}", ref_data["dataset_id"])
+        )).status_code == 200
+        assert (await client.get(api_url(f"/api/v1/scenes/{token2}", other.id))).status_code == 200
+        # dataset を跨いだ参照はできない（他データセットの token は 404）
+        assert (await client.get(
+            api_url(f"/api/v1/scenes/{token2}", ref_data["dataset_id"])
+        )).status_code == 404
 
 
 class TestSceneImportValidation:

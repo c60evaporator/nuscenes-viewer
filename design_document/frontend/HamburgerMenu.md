@@ -23,3 +23,93 @@
 - Log out（アイコン`frontend/src/assets/icons/logout.svg`）
 
 各ボタンを押した際の処理は後述
+
+### Change Datasetボタンを押した際の処理
+
+Change Datasetボタンを押すと、データセット選択用のモーダルを表示。
+
+モーダル内は以下の左右ペイン表示
+
+- 左側ペインに選択可能なデータセット一覧をリスト表示。検索機能も実装
+- 右ペインに選択したデータセットの統計情報を表示。左ペインで選択したデータセットが、現在アプリで使用中（現在のdataset_id）のデータセットであれば「Currently selected」と下部に表示し、それ以外のデータセットであれば「Switch to this dataset」ボタンを表示。このボタンを押すと、アプリで使用するデータセット（dataset_id）が選択中のデータセットに切り替わる
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Change Dataset                                        [×]  │
+├──────────────────────┬──────────────────────────────────────┤
+│ [🔍 Search        ]  │  nuscenes-trainval                   │
+│                      │  ┌────────────────────────────────┐  │
+│ ● nuscenes-trainval  │  │ Type      nuScenes v1.0-trainval│ │
+│   nuScenes · 850     │  │ Map Set   nuscenes-map-v1.3     │ │
+│                      │  │ Locations boston-seaport,       │ │
+│ ○ nuscenes-mini      │  │           singapore-onenorth… (4)│ │
+│   nuScenes · 10      │  │ Scenes    850                   │ │
+│                      │  │ Samples   34,149                │ │
+│ ○ my-carla-town01    │  │ Instances 64,386                │ │
+│   CARLA · 12  ⚠ No map│ │ Annotations 1,166,187           │ │
+│                      │  │ Imported  2026-04-19            │ │
+│                      │  └────────────────────────────────┘  │
+│                      │  Description                         │
+│                      │  nuScenes 公式 trainval 全850シーン  │
+│                      │                                      │
+│                      │        [ Currently selected ]        │
+│                      │     または [ Switch to this dataset ]│
+└──────────────────────┴──────────────────────────────────────┘
+```
+
+#### 使用スタック
+
+モーダル表示には以下のスタックを使用
+
+| 用途 | 選定 | 理由 |
+|---|---|---|
+| モーダル | **shadcn/ui `Dialog`** | 既に導入済み。フォーカストラップ・ESC・オーバーレイが標準で入る |
+| サイズ | `max-w-4xl` 程度の中〜大モーダル | 全画面だと「戻る」が不明瞭。専用ルートにする必要もない |
+| リスト | `ScrollArea` + 自前 `<ul>` | 既存の左ペインリストと同じ見た目に揃う |
+| 検索 | `Input` + クライアント側 `filter` | 件数が少ないうちはサーバー検索不要 |
+| バッジ | `Badge` | 「Current」「No map set」の表示 |
+| ローディング | `Skeleton` | 詳細ペインの遅延取得中 |
+| 警告 | `Alert` | 未保存の編集がある場合 |
+
+Dialog を採用する最大の理由は、React Router を導入していない現構成で「専用画面」をルートとして作ると、タブ状態の保持やブラウザバックの扱いが一気に複雑になるため。
+
+#### バックエンド処理
+
+右ペインに表示する統計情報を取得するため、以下のような統計用エンドポイントを1本追加する
+
+```
+GET /datasets/{id}/stats
+→ {
+    "scene_count": 850,
+    "sample_count": 34149,
+    "instance_count": 64386,
+    "annotation_count": 1166187,
+    "log_count": 68,
+    "locations": ["boston-seaport", "singapore-onenorth", ...],
+    "map_set_name": "nuscenes-map-v1.3",
+    "sensor_channels": ["CAM_FRONT", "LIDAR_TOP", ...]
+  }
+```
+
+バックエンド側での集計処理は以下に注意する
+
+- annotation_countの集計は速度に注意。基本的には「`annotation`テーブルの`dataset_id`が一致するレコード数 + `annotation_edits`テーブ 
+  ルの`dataset_id`が一致かつ`edit_type=add`のレコード数 - `annotation_edits`テーブルの`dataset_id`が一致かつ`edit_type=deleteのレコード数」で計算できるが、時間がかかる部分があればDBにインデックスを追加する等で対処する
+
+#### 押さえておきたい振る舞い
+
+**① 初回起動時は自動で開く**
+
+`currentDatasetId` が `null` のとき、`apiUrl()` は `ApiError` を throw します。この状態でアプリを操作させないため、**データセット未選択なら閉じられないモーダルとして自動表示**するのが自然です（`onOpenChange` を無効化）。現在の「先頭を自動選択」より意図が明確になります。
+
+**② 未保存のアノテーション編集がある場合の警告**
+
+Annotation 画面の編集モード中にデータセットを切り替えると編集が失われます。`navigationStore` のロック状態を見て、切り替え前に確認ダイアログを出すべきです。
+
+**③ Header に現在のデータセット名を残すか**
+
+デザインドキュメントではハンバーガーメニュー内に `Current set: xxx` を表示する設計です。ただし**メニューを開かないと現在のデータセットが分からない**のは、複数データセットを行き来する作業では不便かもしれません。Header の Location プルダウンの左に小さくテキスト表示（プルダウンではない）を残す案も検討の価値があります。ここは実際に使ってみてから判断でよいと思います。
+
+**④ マップ未紐付けの表示**
+
+リスト行に `⚠ No map set` のバッジを出しておくと、切り替えてから Map タブが使えないと気付く事態を防げます。

@@ -5,11 +5,25 @@
 import type { EgoPosePoint } from '../types/sensor'
 import type { Annotation } from '../types/annotation'
 import { WAYPOINTS } from '@/config/settings'
+import type { WaypointRole } from '@/config/settings'
+import { withAlpha } from './colorUtils'
 import { project3DTo2D, bboxCornersToGlobal } from './coordinateUtils'
 import type { MapProjection } from './coordinateUtils'
 import { getBBoxFrontCenter, getBBoxArrowTip } from './bboxArrowGeometry'
 
 // ── Ego Pose 描画 ────────────────────────────────────────────────────────────
+
+/** waypoint の点の色（config/settings.yml の waypoints.colors 由来） */
+function dotColor(role: WaypointRole): string {
+  const c = WAYPOINTS.COLORS[role]
+  return withAlpha(c.color, c.dot_opacity)
+}
+
+/** waypoint の軌跡線の色。line_opacity 未指定の役割では点と同じ不透明度を使う */
+function lineColor(role: WaypointRole): string {
+  const c = WAYPOINTS.COLORS[role]
+  return withAlpha(c.color, c.line_opacity ?? c.dot_opacity)
+}
 
 export function drawEgoPoses(
   ctx:         CanvasRenderingContext2D,
@@ -39,7 +53,7 @@ export function drawEgoPoses(
 
   // 軌跡ライン
   ctx.beginPath()
-  ctx.strokeStyle = 'rgba(100, 160, 255, 0.6)'
+  ctx.strokeStyle = lineColor('selected')
   ctx.lineWidth   = lineWidth
   ctx.lineJoin    = 'round'
   ctx.lineCap     = 'round'
@@ -58,7 +72,10 @@ export function drawEgoPoses(
     const isLast    = i === poses.length - 1
 
     const radius = isCurrent ? currentRadius : (isFirst || isLast) ? endRadius : dotRadius
-    const color  = isCurrent ? '#FF4444' : isFirst ? '#44FF88' : isLast ? '#FFAA44' : 'rgba(100, 160, 255, 0.8)'
+    // Start/End ラベルの背景色も同じ color を使う
+    const color  = dotColor(
+      isCurrent ? 'current' : isFirst ? 'start' : isLast ? 'end' : 'selected',
+    )
 
     ctx.beginPath()
     ctx.arc(px, py, radius, 0, Math.PI * 2)
@@ -123,7 +140,7 @@ export function drawEgoPosesBackground(
     const toPixel = (t: number[]): [number, number] => project(t, displaySize)
 
     ctx.beginPath()
-    ctx.strokeStyle = 'rgba(100, 160, 255, 0.4)'
+    ctx.strokeStyle = lineColor('unselected')
     ctx.lineWidth   = lineWidth
     ctx.lineJoin    = 'round'
     ctx.lineCap     = 'round'
@@ -138,7 +155,7 @@ export function drawEgoPosesBackground(
       const [px, py] = toPixel(pose.translation)
       ctx.beginPath()
       ctx.arc(px, py, dotRadius, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(100, 160, 255, 0.55)'
+      ctx.fillStyle = dotColor('unselected')
       ctx.fill()
     })
   })

@@ -8,6 +8,8 @@ import { useBasemap, mapGeoJSONQueryOptions } from '@/api/maps'
 import { useMapLayerStore, ALL_MAP_LAYERS } from '@/store/mapLayerStore'
 import { useViewerStore } from '@/store/viewerStore'
 import { createGeoJsonLayer } from '@/layers/MapAnnotationLayers'
+import { WAYPOINTS } from '@/config/settings'
+import { toRgbaArray } from '@/lib/colorUtils'
 import { getBasemapBounds, localToWgs84 } from '@/lib/coordinateUtils'
 import MapLegend from './MapLegend'
 import type { GeoJSONFeatureCollection, GeoJSONMapFeature, MapLayer, MapMeta } from '@/types/map'
@@ -213,13 +215,17 @@ export default function MapViewer({ mapToken, location, mapMeta, onFeatureClick,
       })
     }
   }
+  // 配色は Canvas 系（Scene / Sample / Instance / Annotation）と共有する
+  // （config/settings.yml の waypoints.colors）
   const egoPoseLayer = egoPosePoints.length > 0
     ? new ScatterplotLayer({
         id:           'ego-poses',
         data:         egoPosePoints,
         getPosition:  (d) => d.position,
         getRadius:    (d) => d.isCurrent ? 8 : 4,
-        getFillColor: (d) => d.isCurrent ? [255, 80, 80, 255] : [255, 165, 0, 180],
+        getFillColor: (d) => d.isCurrent
+          ? toRgbaArray(WAYPOINTS.COLORS.current.color,  WAYPOINTS.COLORS.current.dot_opacity)
+          : toRgbaArray(WAYPOINTS.COLORS.selected.color, WAYPOINTS.COLORS.selected.dot_opacity),
         radiusUnits:  'pixels',
         pickable:     false,
       })

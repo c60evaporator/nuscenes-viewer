@@ -167,6 +167,9 @@ Sample画面の点群・BBox等の可視性を管理する。
 - HTMLCanvas（2D Context）を使用する
 - マップ画像をベースレイヤーとしてCanvasに描画し、その上にEgo poseの点を描画する
 - ズーム・パン機能が必要な場合はtransformで対応する
+- waypointの配色は`config/settings.yml`の`waypoints.colors`で調整する（コードに色を直書きしない）。
+  役割（selected / unselected / current / start / end）ごとに色と不透明度を持ち、
+  Canvas系の全画面とDeck.gl系（Map / Sample&Map）で共有する
 
 ### LiDAR点群 + BBox描画（Sample/Instance/Annotation画面）
 - バックエンドの GET /api/v1/sensor-data/{token}/pointcloud で

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { drawEgoPoses, drawEgoPosesBackground, drawBBox2D, drawCameraBBoxes, sensorToBevPixel, bevPixelToSensor, hitTestEgoPoseGroups } from '@/lib/canvasUtils'
 import type { BevViewParams } from '@/lib/canvasUtils'
 import { egoPoseToPixel, makeMapProjection } from '@/lib/coordinateUtils'
+import { withAlpha } from '@/lib/colorUtils'
+import { WAYPOINTS } from '@/config/settings'
 import type { MapMeta } from '@/types/map'
 
 /** テスト用 MapMeta（singapore-onenorth 相当） */
@@ -142,9 +144,20 @@ describe('drawEgoPosesBackground', () => {
     expect(arcCalls[0][2]).toBe(5)
   })
 
-  it('点の色は濃い青 rgba(100, 160, 255, 0.55)', () => {
+  it('点の色は settings.yml の unselected 設定に従う', () => {
+    // 期待値をリテラルで書くと settings.yml を調整するたびに落ちるため設定から導出する
+    const { color, dot_opacity } = WAYPOINTS.COLORS.unselected
     drawEgoPosesBackground(ctx, [[makePose(0, 0)]], DISP, PROJ)
-    expect(ctx.fillStyle).toBe('rgba(100, 160, 255, 0.55)')
+    expect(ctx.fillStyle).toBe(withAlpha(color, dot_opacity))
+  })
+
+  it('未選択と選択中の点の色が異なる（見分けがつかない状態への回帰防止）', () => {
+    // 元の不具合は「同じ色相・不透明度だけ違う」で見分けがつかなかったこと。
+    // settings.yml を調整しても両者が同じ色にならないことを保証する
+    const sel = WAYPOINTS.COLORS.selected
+    const uns = WAYPOINTS.COLORS.unselected
+    expect(withAlpha(uns.color, uns.dot_opacity)).not.toBe(withAlpha(sel.color, sel.dot_opacity))
+    expect(uns.color.toLowerCase()).not.toBe(sel.color.toLowerCase())
   })
 })
 

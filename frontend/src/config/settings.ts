@@ -22,7 +22,17 @@ interface SettingsYml {
   waypoints: {
     scene_waypoint_size: number
     sample_waypoint_size: number
+    colors: Record<WaypointRole, WaypointColor>
   }
+}
+
+/** waypoint の配色における役割。settings.yml の waypoints.colors のキーと 1:1 */
+export type WaypointRole = 'selected' | 'unselected' | 'current' | 'start' | 'end'
+
+export interface WaypointColor {
+  color:        string   // #RRGGBB
+  dot_opacity:  number   // 0.0〜1.0
+  line_opacity?: number  // 線を描かない役割（current / start / end）では省略される
 }
 
 const s = rawSettings as unknown as SettingsYml
@@ -43,6 +53,7 @@ export const ANNOTATION = {
 export const WAYPOINTS = {
   SCENE_WAYPOINT_SIZE:  s.waypoints.scene_waypoint_size,
   SAMPLE_WAYPOINT_SIZE: s.waypoints.sample_waypoint_size,
+  COLORS:               s.waypoints.colors,
 } as const
 
 export const LAYER_DISPLAY_ORDER = s.layer_display_order as string[]

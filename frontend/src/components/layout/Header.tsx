@@ -12,6 +12,7 @@ import { useDatasets, useHasMapSet } from '@/api/datasets'
 import { basemapQueryOptions } from '@/api/maps'
 import { useViewerStore } from '@/store/viewerStore'
 import { useNavigationStore } from '@/store/navigationStore'
+import HamburgerMenu from './HamburgerMenu'
 
 import SceneIcon      from '@/assets/icons/scene.svg?react'
 import SampleIcon     from '@/assets/icons/sample.svg?react'
@@ -115,7 +116,8 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
   }
 
   return (
-    <header className="flex items-center h-12 bg-black px-3 gap-3 flex-shrink-0">
+    // relative + z-50: ハンバーガーメニューを地図やセンサー画像の上に重ねるため
+    <header className="relative z-50 flex items-center h-12 bg-black px-3 gap-3 flex-shrink-0">
       {/* Dataset プルダウン */}
       <div className="flex-shrink-0 w-48">
         <Select
@@ -183,6 +185,11 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
           )
         })}
       </nav>
+
+      {/* ハンバーガーメニュー（右端） */}
+      <div className="ml-auto flex-shrink-0">
+        <HamburgerMenu />
+      </div>
     </header>
   )
 }

@@ -31,8 +31,13 @@ nuscenes-viewerのフロントエンド
 - 全体: 3ペイン構成（左280px固定 / 中央flex / 右280px固定）
 - ヘッダー: 上部固定バー（黒背景）
   - 左端: Dataset プルダウン + Location プルダウン
-  - 残り: Scene/Sample/Instance/Annotation/Map/Sample&Map タブ
+  - 中央: Scene/Sample/Instance/Annotation/Map/Sample&Map タブ
   - アクティブタブは青文字
+  - 右端: ハンバーガーボタン（`components/layout/HamburgerMenu.tsx`）。クリックで
+    Change Dataset / Settings / Account / Help / Log out のメニューを開く。
+    仕様は`design_document/frontend/HamburgerMenu.md`。**各項目の処理は未実装**（押すと閉じるだけ）
+  - Dataset プルダウンは Change Dataset ダイアログを実装するまでの暫定。
+    実装時にモックアップどおりヘッダーから外す
 - 左ペイン: 上部フィルタ群（濃いグレー背景） + リスト（白背景・枠線あり）
 - 右ペイン: テキスト情報エリア + 下部にアクションボタン（青）
 - ボタン色: #4A90D9（青）

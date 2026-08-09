@@ -23,7 +23,3 @@
 - Log out（アイコン`frontend/src/assets/icons/logout.svg`）
 
 各ボタンを押した際の処理は後述
-
-### Change Datasetボタンを押した際の処理
-
-Change Datasetボタン

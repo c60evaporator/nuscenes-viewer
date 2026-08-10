@@ -22,8 +22,8 @@ export function useImportScenes() {
       if (!currentDatasetId) {
         return Promise.reject(new Error('データセットが選択されていません'))
       }
+      // 投入先は apiUrl が組み立てる URL の /datasets/{id} で決まる（body には入れない）
       const fd = new FormData()
-      fd.append('dataset_id', currentDatasetId)
       fd.append('scenes_file',            files.scenes_file)
       fd.append('samples_file',           files.samples_file)
       fd.append('sample_data_file',       files.sample_data_file)

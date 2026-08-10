@@ -32,14 +32,21 @@ _NOMAP_DATASET_ID = "00000000-0000-4000-8000-0000000000fc"
 _OTHER_DATASET_ID = "00000000-0000-4000-8000-0000000000fb"
 
 
-def api_url(path: str, dataset_id: str = _TEST_DATASET_ID) -> str:
-    """読み取り API は dataset_id 必須。テストからは常にこのヘルパーで組み立てる。
+_API_PREFIX = "/api/v1"
 
-    dataset_id を省略したときの挙動（422）を検証するテストだけは、
-    このヘルパーを使わず生のパスを渡すこと。
+
+def api_url(path: str, dataset_id: str = _TEST_DATASET_ID) -> str:
+    """dataset スコープの API URL（/api/v1/datasets/{dataset_id}/...）を組み立てる。
+
+    呼び出し側は素のパス（例: "/api/v1/scenes?limit=1"）を渡す。ここで
+    /api/v1 の直後に /datasets/{dataset_id} を差し込むので、URL の階層化に
+    追従するのはこの関数だけで済む。
+
+    スコープ外の URL（/datasets, /map-sets）と、スコープの無い URL が
+    到達不能であることを検証するテストは、このヘルパーを使わず生のパスを渡すこと。
     """
-    sep = "&" if "?" in path else "?"
-    return f"{path}{sep}dataset_id={dataset_id}"
+    assert path.startswith(_API_PREFIX), path
+    return f"{_API_PREFIX}/datasets/{dataset_id}{path[len(_API_PREFIX):]}"
 
 # POST /scenes/import に渡す token は source 空間。DB 上の sensors.token は
 # 名前空間化後の値になるため、fixture でも同じ変換規則で作る。

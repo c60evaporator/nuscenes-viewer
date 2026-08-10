@@ -4,7 +4,7 @@ import { useViewerStore } from '@/store/viewerStore'
 import type { MapMeta, MapLayer, GeoJSONFeatureCollection } from '../types/map'
 import type { PaginatedResponse } from '../types/common'
 
-// dataset_id のクエリ付与は apiFetch / apiUrl が一元的に行う（api/client.ts）。
+// URL への /datasets/{id} の差し込みは apiFetch / apiUrl が一元的に行う（api/client.ts）。
 // ここで手書きはしないが、キャッシュがデータセットをまたいで再利用されないよう
 // queryKey には必ず datasetId を含める。
 

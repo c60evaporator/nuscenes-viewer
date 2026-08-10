@@ -7,7 +7,7 @@ import type { PointCloud } from '../types/sensor'
  * センサー画像を ImageBitmap として取得する。
  * maxSize 指定時は長辺が maxSize 以下に縮小された画像を取得する（動画生成用・aws環境では無効）
  *
- * バイナリ配信なので apiFetch（JSON 前提）は通せない。dataset_id の付与は apiUrl に任せる。
+ * バイナリ配信なので apiFetch（JSON 前提）は通せない。URL のデータセット階層は apiUrl に任せる。
  */
 export async function fetchSensorImageBitmap(token: string, maxSize?: number): Promise<ImageBitmap> {
   const params = maxSize ? `?max_size=${maxSize}` : ''

@@ -227,10 +227,10 @@ async def test_get_map_geojson_not_found_returns_404(client: AsyncClient, map_me
 
 # ── dataset_id スコープ / マップ未紐付け ──────────────────────────────────────
 
-async def test_list_maps_without_dataset_id_returns_422(client: AsyncClient, map_meta: MapMeta):
-    """dataset_id 未指定は 422（全マップを返すフォールバックは無い）。"""
+async def test_list_maps_without_dataset_returns_404(client: AsyncClient, map_meta: MapMeta):
+    """dataset を含まない URL にはルートが無い（全マップを返すフォールバックは無い）。"""
     resp = await client.get("/api/v1/maps")
-    assert resp.status_code == 422
+    assert resp.status_code == 404
 
 
 async def test_maps_with_unknown_dataset_id_returns_404(client: AsyncClient, map_meta: MapMeta):

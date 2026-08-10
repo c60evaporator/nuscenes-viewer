@@ -933,17 +933,21 @@ EC2 → Load Balancers → {プロジェクト名}-albと開き、DNS nameのと
 以下コマンドでscenes一覧が返ってくるかを確認する（`{dns-name}`には上で調べたALBのDNS nameを入力）。
 
 ```zsh
-curl http://{dns-name}/api/v1/scenes
+# まずデータセット一覧から dataset_id を調べる（この 1 本だけ dataset スコープ外）
+curl http://{dns-name}/api/v1/datasets
+
+# 調べた id を URL に入れて scenes 一覧を取得する
+curl http://{dns-name}/api/v1/datasets/{dataset-id}/scenes
 ```
 
 他にも
 
-- `curl http://{dns-name}/api/v1/scenes/{token}/samples`
-- `curl http://{dns-name}/api/v1/samples/{token}/sensor-data`
-- `curl http://{dns-name}/api/v1/sensor-data/{token}/image`（カメラ画像）
-- `curl http://{dns-name}/api/v1/sensor-data/{token}/pointcloud`（LiDAR点群）
-- `curl http://{dns-name}/api/v1/maps`
-- `curl http://{dns-name}/api/v1/maps/{location}/basemap`（basemap画像）
+- `curl http://{dns-name}/api/v1/datasets/{dataset-id}/scenes/{token}/samples`
+- `curl http://{dns-name}/api/v1/datasets/{dataset-id}/samples/{token}/sensor-data`
+- `curl http://{dns-name}/api/v1/datasets/{dataset-id}/sensor-data/{token}/image`（カメラ画像）
+- `curl http://{dns-name}/api/v1/datasets/{dataset-id}/sensor-data/{token}/pointcloud`（LiDAR点群）
+- `curl http://{dns-name}/api/v1/datasets/{dataset-id}/maps`
+- `curl http://{dns-name}/api/v1/datasets/{dataset-id}/maps/{location}/basemap`（basemap画像）
 
 等を試すと良い
 
@@ -1475,7 +1479,11 @@ EC2 → Load Balancers → {プロジェクト名}-albと開き、DNS nameのと
 以下コマンドでscenes一覧が返ってくるかを確認する（`{dns-name}`には上で調べたALBのDNS nameを入力）。
 
 ```zsh
-curl http://{dns-name}/api/v1/scenes
+# まずデータセット一覧から dataset_id を調べる（この 1 本だけ dataset スコープ外）
+curl http://{dns-name}/api/v1/datasets
+
+# 調べた id を URL に入れて scenes 一覧を取得する
+curl http://{dns-name}/api/v1/datasets/{dataset-id}/scenes
 ```
 
 ##### フロントエンドのビルドとS3アップロード

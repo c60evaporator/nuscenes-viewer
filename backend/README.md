@@ -22,10 +22,10 @@ instances / instance_edits テーブルから物理削除されない。
 1. 元 nuScenes データを破壊しない原則
 2. 編集の可逆性 (将来サーバー側 Undo を実装する場合)
 3. 監査トレイル (annotation_edits に履歴が残る)
-4. 孤立instanceは手動で編集された結果生じるため、通常運用ではパフォーマンスに影響が出る規模に達する事はない。将来クリーンアップが必要になれば, 管理コマンドとして追加実装する（/api/v1/instancesエンドポイントのレスポンスでnbr_annotations=0でフィルタリングすれば簡単に検出できるため）。
+4. 孤立instanceは手動で編集された結果生じるため、通常運用ではパフォーマンスに影響が出る規模に達する事はない。将来クリーンアップが必要になれば, 管理コマンドとして追加実装する（/api/v1/datasets/{dataset_id}/instances エンドポイントのレスポンスでnbr_annotations=0でフィルタリングすれば簡単に検出できるため）。
 
 また、孤立 instance は以下処理により、フロントエンドやJSONエクスポートでは結果から除外され、ユーザーからは見えることがない:
-- /api/v1/instances?scene_token=... (scene フィルタあり)
+- /api/v1/datasets/{dataset_id}/instances?scene_token=... (scene フィルタあり)
 - JSONエクスポート (build_instance_records)
 
 ## JSON output

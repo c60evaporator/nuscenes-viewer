@@ -343,9 +343,9 @@ annotation:
 
 | Method | Path | 用途 |
 |--------|------|------|
-| PATCH | `/api/v1/annotations/{token}` | 部分更新 (translation/size/rotationのみ等) |
-| POST | `/api/v1/annotations` | 新規BBox作成 (sample_token必須) |
-| GET | `/api/v1/annotations/{token}/history` | 編集履歴取得 |
+| PATCH | `/api/v1/datasets/{dataset_id}/annotations/{token}` | 部分更新 (translation/size/rotationのみ等) |
+| POST | `/api/v1/datasets/{dataset_id}/annotations` | 新規BBox作成 (sample_token必須) |
+| GET | `/api/v1/datasets/{dataset_id}/annotations/{token}/history` | 編集履歴取得 |
 
 ### DB
 
@@ -370,7 +370,7 @@ annotation:
 
 #### 読み取り時の合成ロジック
 
-Annotation関係のエンドポイント（`/api/v1/annotations`等）では、以下のように**元データ + 編集差分 をマージ**して返す
+Annotation関係のエンドポイント（`/api/v1/datasets/{dataset_id}/annotations`等）では、以下のように**元データ + 編集差分 をマージ**して返す
 
 ```
 元の SampleAnnotation 一覧を取得

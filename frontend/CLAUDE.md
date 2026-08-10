@@ -23,7 +23,9 @@ nuscenes-viewerのフロントエンド
 - baseURL: /api/v1
 - クライアント: src/api/client.ts の apiFetch を必ず経由する
 - コンポーネントから直接fetchを呼ばない
-- `/datasets` `/map-sets` 以外は **dataset_id 必須**。付与は apiFetch / apiUrl が行う
+- `/datasets` `/map-sets` 以外は **URL に `/datasets/{id}` が必要**。
+  差し込みは apiFetch / apiUrl が行うので、呼び出し側は `/scenes?limit=50` の
+  ようなリソース相対パスだけを渡す
 - 全 queryKey の第2要素に datasetId を入れる（`['scenes', datasetId, ...]`）。
   `staleTime: Infinity` のものは特に注意。invalidateQueries のキーも同じ並びにする
 

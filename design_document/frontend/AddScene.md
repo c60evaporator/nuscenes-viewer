@@ -46,7 +46,7 @@ scene.json/sample.json/sample_data.json/ego_pose.json/log.json/calibrated_sensor
 
 - 上記バリデーショーンが通ったら、「Import」ボタンを有効化
 - 「Import」ボタンを押すと、"Add the scenes? This action cannot be undone."的な確認ダイアログを出して、OKを押したら以下処理を進める。Cancelを押したら元に戻る
-    - 6つのjsonを`multipart/form-data`形式で`POST /api/v1/scenes/import`リクエストでバックエンドに送る。本エンドポイントの詳細は後述するが、以下の条件を満たすリクエストを送る
+    - 6つのjsonを`multipart/form-data`形式で`POST /api/v1/datasets/{dataset_id}/scenes/import`リクエストでバックエンドに送る。本エンドポイントの詳細は後述するが、以下の条件を満たすリクエストを送る
         - 常に`dry_run=False`（`dry_run=True`のバリデーションのみモードは現時点では使用しない）
     - バックエンド側から422が帰ってきたら、一緒に受け取った失敗理由を適切にモーダルに表示する
     - 成功レスポンスが帰ってきたらモーダルに以下のような成功サマリを表示。「Close」ボタンを押したらモーダルを閉じる
@@ -68,7 +68,7 @@ scene.json/sample.json/sample_data.json/ego_pose.json/log.json/calibrated_sensor
 
 #### バックエンド
 
-- エンドポイント`POST /api/v1/scenes/import`を作成。
+- エンドポイント`POST /api/v1/datasets/{dataset_id}/scenes/import`を作成。
 - エンドポイント構造は以下を想定。フロントエンドで取得した6つのjsonファイルを`multipart/form-data`形式で受け取る
 
 ```python
@@ -128,13 +128,13 @@ class SceneImportResult(BaseModel):
 
 - Scene画面の左ペイン下方に「Delete Scene」ボタンを設置。左ペインのリストで`is_user_created=true`のSceneを選択しているときのみ有効化
 - 左ペインのリストで`is_user_created=false`のSceneを選択しているときは、「Delete Scene」ボタンの上にマウスカーソルを合わせると"Only user-added scenes can be deleted"と書いたツールチップを表示
-- ボタンを押すと、"Delete "scene-0646"? This action cannot be undone."というような確認ダイアログを出して、OKを押したら`DELETE /api/v1/scenes/{token}`リクエストがバックエンドに送られる。Cancelを押したら元に戻る
+- ボタンを押すと、"Delete "scene-0646"? This action cannot be undone."というような確認ダイアログを出して、OKを押したら`DELETE /api/v1/datasets/{dataset_id}/scenes/{token}`リクエストがバックエンドに送られる。Cancelを押したら元に戻る
 - 失敗レスポンスが帰ってきたら、失敗レスポンス番号に応じて適切な理由をダイアログ表示
 - 成功レスポンスが帰ってきたら、"scene-0646 and its related records are deleted"のようにダイアログ表示
 
 #### バックエンド
 
-- エンドポイント`DELETE /api/v1/scenes/{token}`を作成
+- エンドポイント`DELETE /api/v1/datasets/{dataset_id}/scenes/{token}`を作成
 - 大原則として、全てのテーブルの削除処理を1トランザクションで実行する設計にする（各テーブルは相互にFKで依存しているため、途中で失敗したときに一部だけ削除されることを避ける）
 - リクエストを受け取ったら、以下手順でサービス層の処理を実行
     - 1. リクエスト中のscene_tokenがscenesテーブルに存在するかを確認。存在しなければ 404を返す。また当該sceneの`is_user_created=True`かをサーバー側でも再確認し、`is_user_created=false`なら403 Forbiddenで拒否レスポンス

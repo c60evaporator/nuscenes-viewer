@@ -88,19 +88,19 @@ async def real_map_dataset_id(db_session: AsyncSession) -> str:
 
 async def test_basemap_returns_200(client: AsyncClient, real_map_dataset_id: str):
     _skip_if_no_basemap("boston-seaport")
-    resp = await client.get(f"/api/v1/maps/boston-seaport/basemap?dataset_id={real_map_dataset_id}")
+    resp = await client.get(api_url("/api/v1/maps/boston-seaport/basemap", real_map_dataset_id))
     assert resp.status_code == 200
 
 
 async def test_basemap_content_type_is_png(client: AsyncClient, real_map_dataset_id: str):
     _skip_if_no_basemap("boston-seaport")
-    resp = await client.get(f"/api/v1/maps/boston-seaport/basemap?dataset_id={real_map_dataset_id}")
+    resp = await client.get(api_url("/api/v1/maps/boston-seaport/basemap", real_map_dataset_id))
     assert resp.headers["content-type"].startswith("image/png")
 
 
 async def test_basemap_body_not_empty(client: AsyncClient, real_map_dataset_id: str):
     _skip_if_no_basemap("boston-seaport")
-    resp = await client.get(f"/api/v1/maps/boston-seaport/basemap?dataset_id={real_map_dataset_id}")
+    resp = await client.get(api_url("/api/v1/maps/boston-seaport/basemap", real_map_dataset_id))
     assert len(resp.content) > 0
 
 
@@ -108,18 +108,18 @@ async def test_basemap_body_not_empty(client: AsyncClient, real_map_dataset_id: 
 async def test_basemap_all_locations_return_200(client: AsyncClient, location: str, real_map_dataset_id: str):
     """実在する全 4 ロケーションで 200 が返ること。"""
     _skip_if_no_basemap(location)
-    resp = await client.get(f"/api/v1/maps/{location}/basemap?dataset_id={real_map_dataset_id}")
+    resp = await client.get(api_url(f"/api/v1/maps/{location}/basemap", real_map_dataset_id))
     assert resp.status_code == 200
 
 
 async def test_basemap_unknown_location_returns_404(client: AsyncClient, real_map_dataset_id: str):
-    resp = await client.get(f"/api/v1/maps/unknown-location-xyz/basemap?dataset_id={real_map_dataset_id}")
+    resp = await client.get(api_url("/api/v1/maps/unknown-location-xyz/basemap", real_map_dataset_id))
     assert resp.status_code == 404
 
 
 async def test_basemap_path_traversal_returns_400(client: AsyncClient, real_map_dataset_id: str):
     """パストラバーサル文字を含む location は 400 を返すこと（セキュリティ確認）。"""
-    resp = await client.get(f"/api/v1/maps/../etc/basemap?dataset_id={real_map_dataset_id}")
+    resp = await client.get(api_url("/api/v1/maps/../etc/basemap", real_map_dataset_id))
     # FastAPI のルーターが "/" を含む path パラメータをそのまま渡さないケースもあるが、
     # いずれにせよ 400 または 404 が返ること（200 は不可）
     assert resp.status_code in (400, 404, 422)
@@ -128,7 +128,7 @@ async def test_basemap_path_traversal_returns_400(client: AsyncClient, real_map_
 async def test_basemap_dotdot_returns_400(client: AsyncClient, real_map_dataset_id: str):
     """".." を含む location を指定したとき 400 が返ること。"""
     # FastAPI の URL ルーティングが %2F/%2E 等を受け入れる場合の確認
-    resp = await client.get(f"/api/v1/maps/..%2Fetc%2Fpasswd/basemap?dataset_id={real_map_dataset_id}")
+    resp = await client.get(api_url("/api/v1/maps/..%2Fetc%2Fpasswd/basemap", real_map_dataset_id))
     assert resp.status_code in (400, 404, 422)
 
 

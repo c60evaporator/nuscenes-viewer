@@ -5,7 +5,7 @@ import { apiUrl } from './client'
  *
  * エクスポートは選択中データセットに閉じる（複数データセットを混ぜた ZIP は
  * devkit で読めないため）。ZIP バイナリなので apiFetch は通せないが、
- * dataset_id の付与は apiUrl に任せる。
+ * URL のデータセット階層は apiUrl に任せる。
  *
  * @param sceneToken null なら全シーン, 指定なら単一シーン
  * @returns warningCount: バックエンドで検出された整合性警告数 (WARNINGS.txt 内に詳細)

@@ -22,13 +22,13 @@ router = APIRouter(prefix="/scenes", tags=["scenes"])
 
 @router.post("/import", response_model=SceneImportResult)
 async def import_scenes(
+    dataset: CurrentDataset,
     scenes_file:            UploadFile = File(...),
     samples_file:           UploadFile = File(...),
     sample_data_file:       UploadFile = File(...),
     ego_pose_file:          UploadFile = File(...),
     log_file:               UploadFile = File(...),
     calibrated_sensor_file: UploadFile = File(...),
-    dataset_id: str = Form(..., description="投入先データセットの ID"),
     dry_run: bool = Form(False),
     db: AsyncSession = Depends(get_db),
 ):
@@ -36,15 +36,13 @@ async def import_scenes(
 
     dry_run=True のときはバリデーションのみ実施し、投入予定件数を返す。
     JSON 内の token は元データセットの token（source 空間）として扱い、
-    dataset_id を名前空間として変換したうえで投入する。
+    投入先データセットの ID を名前空間として変換したうえで投入する。
 
-    投入先の権威は **Form の dataset_id のみ**（CurrentDataset は使わない）。
-    フロントの apiFetch は全リクエストにクエリ ?dataset_id= を付けるが、
-    同じ値の入力経路を二重に持たないため、このエンドポイントではクエリ側を無視する。
+    投入先は URL の /datasets/{dataset_id} で一意に決まる。
     """
     return await import_scenes_from_json(
         db,
-        dataset_id=dataset_id,
+        dataset_id=dataset.id,
         scenes_json=await scenes_file.read(),
         samples_json=await samples_file.read(),
         sample_data_json=await sample_data_file.read(),

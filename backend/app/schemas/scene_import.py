@@ -1,4 +1,4 @@
-"""POST /api/v1/scenes/import のリクエスト/レスポンススキーマ.
+"""POST /api/v1/datasets/{dataset_id}/scenes/import のリクエスト/レスポンススキーマ.
 
 フロントエンド (src/types/sceneImport.ts) と 1:1 で対応する。
 """

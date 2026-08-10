@@ -96,7 +96,7 @@ project-root/
 │   └── src/
 │       ├── pages/               # ScenePage, SamplePage, InstancePage, AnnotationPage, MapPage, SampleMapPage
 │       ├── components/          # layout/, common/, scene/, sample/, instance/, annotation/, map/, sample-map/, ui/
-│       ├── api/                 # TanStack Query hooks（client.ts の apiFetch / apiUrl が dataset_id を自動付与）
+│       ├── api/                 # TanStack Query hooks（client.ts の apiFetch / apiUrl が URL に /datasets/{id} を差し込む）
 │       ├── store/               # viewerStore, navigationStore, mapLayerStore, layerStore
 │       ├── types/               # annotation, scene, sensor, map, navigation, common
 │       ├── layers/              # MapAnnotationLayers.ts（Deck.gl レイヤー定義）
@@ -124,9 +124,12 @@ project-root/
   後から `scripts/link_map_set.py` で紐付け／解除できる。紐付けロジックは
   `app/services/map_set_link_service.py` に集約し、CLI 3 本で共有する
   （location 整合性チェック: dataset の logs.location ⊆ map_set の map_meta.location）
-- **`/datasets` `/map-sets` を除く全エンドポイントが `dataset_id` を必須クエリで受け取る**
-  （`dependencies.get_dataset` → `CurrentDataset`）。省略時は 422、不明な ID は 404。
-  既定データセットへのフォールバックは作らない
+- **`/datasets` `/map-sets` を除く全エンドポイントが URL に dataset を含む**
+  （`/api/v1/datasets/{dataset_id}/...`。`dependencies.get_dataset` → `CurrentDataset` が
+  Path から読む）。dataset を含まない URL はルートが無いので 404、不明な ID も 404。
+  既定データセットへのフォールバックは作らない。
+  プレフィックスは `api/v1/router.py` の `DATASET_SCOPED_PREFIX` で一括付与し、
+  各エンドポイントのデコレータには書かない
 - maps 系だけは dataset ではなく **その dataset が参照する map_set** にスコープする。
   `map_set_id` が NULL のときは `GET /maps` が空リスト、他は 404
 - 「存在しない token」と「他データセットの token」は**区別せず同一の 404 + 同一 detail** を返す
@@ -135,7 +138,7 @@ project-root/
 - 未紐付けデータセットへの `POST /scenes/import` は log.location の検証をスキップし、
   `SceneImportResult.warnings` で通知する。スキップ判定は必ずサービス層が
   DB の `dataset.map_set_id` を見て行う（リクエスト側のフラグは受け付けない）。
-  なお **投入先の権威は Form の `dataset_id` のみ**（クエリの dataset_id は無視する）
+  なお **投入先は URL の `/datasets/{dataset_id}` で一意に決まる**（Form では受け取らない）
 - インポート時に token を `uuid5(dataset_id または map_set_id, 元token)` で名前空間化し、
   元 token は各テーブルの `source_token` に保存する（mini と trainval の token 衝突対策）。
   変換の実装は `app/json_conversion/tokens.py` の `make_token_mapper` のみを使う
@@ -185,7 +188,8 @@ project-root/
 ### APIアクセス
 - fetch は必ず `src/api/client.ts` の `apiFetch` を経由する
 - コンポーネントから直接 fetch を呼ばない
-- **dataset_id の付与は `apiFetch` / `apiUrl` に一元化**する（呼び出し側で手書きしない）。
+- **URL への `/datasets/{id}` の差し込みは `apiFetch` / `apiUrl` に一元化**する
+  （呼び出し側は `/scenes?limit=50` のようなリソース相対パスだけを書く）。
   バイナリ配信（画像 / basemap / export ZIP）だけは生 fetch が必要なので、
   URL 組み立てに `apiUrl()` を使う
 - **全 queryKey の第2要素に datasetId を入れる**（`['scenes', datasetId, ...]`）。
@@ -237,50 +241,58 @@ def wkb_to_geojson(wkb) -> dict:
 実装済みリソース: **datasets / map-sets / scenes / samples / annotations / sensors / maps /
 categories / attributes / visibilities / instances / logs / export**
 
-**`/datasets` と `/map-sets` 以外の全エンドポイントは `dataset_id` クエリが必須**
-（省略時 422 / 不明な ID は 404）。`POST /scenes/import` のみ Form で受け取る。
+**`/datasets` と `/map-sets` 以外の全エンドポイントは URL に dataset を含む**
+（`/api/v1/datasets/{dataset_id}/...`）。dataset を含まない URL はルートが存在せず
+404 / 不明な ID も 404。`POST /scenes/import` も URL で投入先が決まる（Form には入れない）。
 
-主要エンドポイント一覧:
+**新規エンドポイントを追加するときは、デコレータにプレフィックスを書かない。**
+`app/api/v1/router.py` の `DATASET_SCOPED_PREFIX` を付けて `include_router` する
+（デコレータ側に書くと付け忘れが起き、しかも FastAPI は起動時に検査しないので
+実行時 422 になるまで気付けない）。スコープ外に置くのは
+「まだ選択していないデータセットを参照する」エンドポイントだけで、
+`tests/integration/test_api_route_scope.py` の許可リストに理由付きで追加する。
+
+主要エンドポイント一覧（`/datasets` `/map-sets` 以外は `/api/v1/datasets/{dataset_id}` 配下）:
 
 | Method | Path | 用途 |
 |--------|------|------|
 | GET | `/api/v1/datasets` | データセット一覧（map_set_name 付き。dataset_id 不要） |
 | GET | `/api/v1/datasets/{id}` | データセット1件（dataset_id 不要） |
 | GET | `/api/v1/map-sets` | マップセット一覧（dataset_id 不要） |
-| GET | `/api/v1/scenes` | シーン一覧（limit/offset） |
-| GET | `/api/v1/scenes/{token}` | シーン1件 |
-| GET | `/api/v1/scenes/{token}/samples` | シーン内サンプル一覧 |
-| GET | `/api/v1/scenes/{token}/ego-poses` | シーン内全 Ego Pose |
-| GET | `/api/v1/samples/{token}` | サンプル1件 |
-| GET | `/api/v1/samples/{token}/annotations` | サンプルのアノテーション一覧 |
-| GET | `/api/v1/samples/{token}/sensor-data` | サンプルのセンサーデータマップ（channel→SensorDataBrief） |
-| GET | `/api/v1/samples/{token}/instances` | サンプル内インスタンスサマリ一覧 |
-| GET | `/api/v1/annotations` | アノテーション一覧（limit/offset） |
-| GET | `/api/v1/annotations/{token}` | アノテーション1件 |
-| PATCH | `/api/v1/annotations/{token}` | アノテーション部分更新 |
-| GET | `/api/v1/calibrated-sensors` | キャリブレーション済みセンサー一覧 |
-| GET | `/api/v1/sensor-data/{token}/image` | センサー画像バイナリ配信 |
-| GET | `/api/v1/sensor-data/{token}/pointcloud` | 点群 JSON 配信 |
-| GET | `/api/v1/maps` | マップ一覧（canvas_edge と GPS 原点 origin_lat/lon を含む） |
-| GET | `/api/v1/maps/{token}/geojson` | マップ GeoJSON |
-| GET | `/api/v1/maps/{location}/basemap` | ベースマップ画像バイナリ配信（map_meta.basemap_path 経由） |
-| GET | `/api/v1/categories` | カテゴリ一覧（全件・ページネーションなし） |
-| GET | `/api/v1/attributes` | 属性一覧 |
-| GET | `/api/v1/visibilities` | 可視性レベル一覧 |
-| GET | `/api/v1/instances` | インスタンス一覧（scene_token/category_name フィルタ対応） |
-| GET | `/api/v1/instances/{token}/annotations` | インスタンスの全アノテーション（timestamp 昇順） |
-| GET | `/api/v1/instances/{token}/best-camera` | インスタンスが最もよく写るカメラチャンネルと sample_data_token |
-| GET | `/api/v1/logs` | ログ一覧 |
-| GET | `/api/v1/export/nuscenes` | 指定データセット全体の nuScenes 形式 ZIP |
-| GET | `/api/v1/export/nuscenes/{scene_token}` | 単一シーンの nuScenes 形式 ZIP |
+| GET | `/api/v1/datasets/{dataset_id}/scenes` | シーン一覧（limit/offset） |
+| GET | `/api/v1/datasets/{dataset_id}/scenes/{token}` | シーン1件 |
+| GET | `/api/v1/datasets/{dataset_id}/scenes/{token}/samples` | シーン内サンプル一覧 |
+| GET | `/api/v1/datasets/{dataset_id}/scenes/{token}/ego-poses` | シーン内全 Ego Pose |
+| GET | `/api/v1/datasets/{dataset_id}/samples/{token}` | サンプル1件 |
+| GET | `/api/v1/datasets/{dataset_id}/samples/{token}/annotations` | サンプルのアノテーション一覧 |
+| GET | `/api/v1/datasets/{dataset_id}/samples/{token}/sensor-data` | サンプルのセンサーデータマップ（channel→SensorDataBrief） |
+| GET | `/api/v1/datasets/{dataset_id}/samples/{token}/instances` | サンプル内インスタンスサマリ一覧 |
+| GET | `/api/v1/datasets/{dataset_id}/annotations` | アノテーション一覧（limit/offset） |
+| GET | `/api/v1/datasets/{dataset_id}/annotations/{token}` | アノテーション1件 |
+| PATCH | `/api/v1/datasets/{dataset_id}/annotations/{token}` | アノテーション部分更新 |
+| GET | `/api/v1/datasets/{dataset_id}/calibrated-sensors` | キャリブレーション済みセンサー一覧 |
+| GET | `/api/v1/datasets/{dataset_id}/sensor-data/{token}/image` | センサー画像バイナリ配信 |
+| GET | `/api/v1/datasets/{dataset_id}/sensor-data/{token}/pointcloud` | 点群 JSON 配信 |
+| GET | `/api/v1/datasets/{dataset_id}/maps` | マップ一覧（canvas_edge と GPS 原点 origin_lat/lon を含む） |
+| GET | `/api/v1/datasets/{dataset_id}/maps/{token}/geojson` | マップ GeoJSON |
+| GET | `/api/v1/datasets/{dataset_id}/maps/{location}/basemap` | ベースマップ画像バイナリ配信（map_meta.basemap_path 経由） |
+| GET | `/api/v1/datasets/{dataset_id}/categories` | カテゴリ一覧（全件・ページネーションなし） |
+| GET | `/api/v1/datasets/{dataset_id}/attributes` | 属性一覧 |
+| GET | `/api/v1/datasets/{dataset_id}/visibilities` | 可視性レベル一覧 |
+| GET | `/api/v1/datasets/{dataset_id}/instances` | インスタンス一覧（scene_token/category_name フィルタ対応） |
+| GET | `/api/v1/datasets/{dataset_id}/instances/{token}/annotations` | インスタンスの全アノテーション（timestamp 昇順） |
+| GET | `/api/v1/datasets/{dataset_id}/instances/{token}/best-camera` | インスタンスが最もよく写るカメラチャンネルと sample_data_token |
+| GET | `/api/v1/datasets/{dataset_id}/logs` | ログ一覧 |
+| GET | `/api/v1/datasets/{dataset_id}/export/nuscenes` | 指定データセット全体の nuScenes 形式 ZIP |
+| GET | `/api/v1/datasets/{dataset_id}/export/nuscenes/{scene_token}` | 単一シーンの nuScenes 形式 ZIP |
 
 フルCRUD（POST/PUT/DELETE）は現時点では annotations と scenes（import/delete）のみ実装。
 将来的に POST/PUT/DELETE を追加する場合は各エンドポイントファイルに追記すること。
 
 ### ページネーション
 ```python
-# 全GETリストエンドポイントで共通化（dataset_id は必須）
-GET /api/v1/scenes?dataset_id=<uuid>&limit=50&offset=0
+# 全GETリストエンドポイントで共通化（dataset は URL の階層で指定）
+GET /api/v1/datasets/<uuid>/scenes?limit=50&offset=0
 ```
 
 ### LiDAR点群の形式

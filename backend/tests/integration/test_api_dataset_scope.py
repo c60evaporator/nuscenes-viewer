@@ -1,7 +1,7 @@
 """読み取り / 書き込み経路の dataset スコープ化（Step 2）の統合テスト.
 
 検証すること:
-  1. dataset_id を省略すると 422（既定データセットへのフォールバックが無い）
+  1. dataset を含まない URL は到達不能（既定データセットへのフォールバックが無い）
   2. 不明な dataset_id は 404
   3. 他データセットの token を指定した GET / PATCH / DELETE は 404 で、
      存在しない token と detail が区別できない
@@ -25,7 +25,9 @@ from tests.conftest import (
 
 _UNKNOWN_DATASET_ID = "00000000-0000-4000-8000-00000000dead"
 
-# dataset_id 必須（省略時 422）の代表エンドポイント
+# dataset スコープの代表エンドポイント。
+# api_url() に渡すと新形式（/api/v1/datasets/{id}/...）に、
+# 生のまま使うと「dataset を含まない URL」になるので、両方のテストの入力に使える。
 _SCOPED_PATHS = [
     "/api/v1/scenes",
     "/api/v1/annotations",
@@ -50,10 +52,18 @@ _SCOPED_PATHS = [
 
 
 @pytest.mark.parametrize("path", _SCOPED_PATHS)
-async def test_missing_dataset_id_returns_422(client: AsyncClient, path: str):
-    """dataset_id 省略時に既定データセットへフォールバックせず 422 になること。"""
+async def test_path_without_dataset_is_unreachable(client: AsyncClient, path: str):
+    """dataset を含まない URL にはルートが無く、既定データセットへも落ちないこと。
+
+    dataset_id がクエリだった頃はこれが 422（必須クエリ欠落）だったが、
+    パス方式では /api/v1/scenes というルート自体が存在しないため 404 になる。
+    旧形式の URL（?dataset_id=...）も同じ理由で 404 に落ちる。
+    """
     resp = await client.get(path)
-    assert resp.status_code == 422, f"{path} → {resp.status_code}"
+    assert resp.status_code == 404, f"{path} → {resp.status_code}"
+
+    legacy = await client.get(f"{path}{'&' if '?' in path else '?'}dataset_id={_TEST_DATASET_ID}")
+    assert legacy.status_code == 404, f"{path}(legacy) → {legacy.status_code}"
 
 
 @pytest.mark.parametrize("path", _SCOPED_PATHS)

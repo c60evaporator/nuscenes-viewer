@@ -29,10 +29,11 @@ def _db_token(dataset_id: str, source_token: str) -> str:
 async def _post_import(
     client: AsyncClient, payload: dict, dataset_id: str, *, dry_run: str = "false"
 ):
+    # 投入先は URL の /datasets/{dataset_id} で決まる（Form には入れない）
     return await client.post(
-        "/api/v1/scenes/import",
+        api_url("/api/v1/scenes/import", dataset_id),
         files=_to_files(payload),
-        data={"dry_run": dry_run, "dataset_id": dataset_id},
+        data={"dry_run": dry_run},
     )
 
 
@@ -271,8 +272,8 @@ class TestSceneImportValidation:
         payload = _make_payload(ref_data["location"], ref_data["sensor_token"])
         files = _to_files(payload)
         files["scenes_file"] = ("scene.json", b"{ not valid json", "application/json")
-        res = await client.post("/api/v1/scenes/import", files=files,
-                                data={"dry_run": "false", "dataset_id": ref_data["dataset_id"]})
+        res = await client.post(api_url("/api/v1/scenes/import", ref_data["dataset_id"]),
+                                files=files, data={"dry_run": "false"})
         assert res.status_code == 422
         detail = res.json()["detail"]
         assert any(d["file"] == "scene.json" for d in detail)

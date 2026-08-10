@@ -3,7 +3,7 @@ import io
 import json
 import zipfile
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,7 +11,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.dependencies import CurrentDataset, get_db
 from app.models.dataset import Dataset
 from app.models.scene import Scene
+from app.schemas.export import TokenFormat
 from app.services.nuscenes_export_service import NuScenesExportService
+
+_TOKEN_FORMAT_QUERY = Query(
+    TokenFormat.SOURCE,
+    description=(
+        "出力する token の空間。source（既定）= 元データセットの token で "
+        "devkit / 公開結果と照合できる。internal = 名前空間化後の token（DB 突き合わせ用）"
+    ),
+)
 
 
 router = APIRouter(prefix='/export', tags=['export'])
@@ -28,11 +37,14 @@ _EXPECTED_FILES = {
 async def export_nuscenes_scene(
     scene_token: str,
     dataset: CurrentDataset,
+    token_format: TokenFormat = _TOKEN_FORMAT_QUERY,
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """単一シーンの nuScenes 形式メタデータを ZIP で返す.
 
     他データセットの scene_token は 404（存在しない場合と区別しない）。
+    scene_token は常に **DB の token**（名前空間化後）で指定する。
+    token_format が変えるのは出力 JSON の中身だけで、URL の解釈は変わらない。
     """
     result = await db.execute(
         select(Scene).where(
@@ -45,23 +57,27 @@ async def export_nuscenes_scene(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Scene '{scene_token}' not found",
         )
-    return await _build_export_response(db, scene_token, dataset)
+    return await _build_export_response(db, scene_token, dataset, token_format)
 
 
 @router.get('/nuscenes')
 async def export_nuscenes_all(
     dataset: CurrentDataset,
+    token_format: TokenFormat = _TOKEN_FORMAT_QUERY,
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """指定データセットの全シーンの nuScenes 形式メタデータを ZIP で返す."""
-    return await _build_export_response(db, None, dataset)
+    return await _build_export_response(db, None, dataset, token_format)
 
 
 async def _build_export_response(
-    db: AsyncSession, scene_token: str | None, dataset: Dataset
+    db: AsyncSession,
+    scene_token: str | None,
+    dataset: Dataset,
+    token_format: TokenFormat,
 ) -> StreamingResponse:
     service  = NuScenesExportService(db, dataset)
-    records  = await service.build_all_records(scene_token)
+    records  = await service.build_all_records(scene_token, token_format)
     warnings = service.validate_consistency(records)
 
     buf = io.BytesIO()
@@ -72,9 +88,11 @@ async def _build_export_response(
             zf.writestr('WARNINGS.txt', '\n'.join(warnings) + '\n')
     buf.seek(0)
 
+    # internal は取り違えると再インポートで uuid5 が二重に掛かるため、名前で区別できるようにする
+    suffix = '' if token_format is TokenFormat.SOURCE else f'_{token_format.value}'
     download_filename = (
-        f'nuscenes_export_{scene_token}.zip' if scene_token
-        else 'nuscenes_export_all.zip'
+        f'nuscenes_export_{scene_token}{suffix}.zip' if scene_token
+        else f'nuscenes_export_all{suffix}.zip'
     )
 
     return StreamingResponse(

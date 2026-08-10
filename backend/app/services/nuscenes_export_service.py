@@ -6,6 +6,12 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.dataset import Dataset
+from app.schemas.export import TokenFormat
+from app.services.export_token_map import (
+    build_source_token_map,
+    collect_tokens,
+    translate_records,
+)
 from app.services.nuscenes_export_builders import (
     build_attribute_records,
     build_calibrated_sensor_records,
@@ -36,12 +42,19 @@ class NuScenesExportService:
         self.dataset = dataset
 
     async def build_all_records(
-        self, scene_token: str | None
+        self,
+        scene_token: str | None,
+        token_format: TokenFormat = TokenFormat.SOURCE,
     ) -> dict[str, list[dict]]:
-        """全 13 ファイルの内容を組み立てて辞書で返す."""
+        """全 13 ファイルの内容を組み立てて辞書で返す.
+
+        token_format=SOURCE のときは、組み立て後に全 token を source 空間へ
+        一括変換する（builder 側には手を入れない）。source_token を持たない
+        ユーザー追加レコードは名前空間化後の token のまま出力される。
+        """
         ds_id      = self.dataset.id
         map_set_id = self.dataset.map_set_id   # マップ系だけ map_set スコープ
-        return {
+        records = {
             'sample_annotation.json': await build_sample_annotation_records(self.db, scene_token, ds_id),
             'instance.json':          await build_instance_records(self.db, scene_token, ds_id),
             'category.json':          await build_category_records(self.db, ds_id),
@@ -56,11 +69,22 @@ class NuScenesExportService:
             'map.json':               await build_map_records(self.db, scene_token, ds_id, map_set_id),
             'sensor.json':            await build_sensor_records(self.db, ds_id),
         }
+        if token_format is TokenFormat.INTERNAL:
+            return records
+
+        token_map = await build_source_token_map(
+            self.db, ds_id, map_set_id, collect_tokens(records)
+        )
+        return translate_records(records, token_map)
 
     def validate_consistency(
         self, records: dict[str, list[dict]]
     ) -> list[str]:
         """整合性チェック. 警告メッセージのリストを返す.
+
+        build_all_records の戻り値（= token 変換後）に対して実行すること。
+        警告文が実際に出力された token を引用しないと、ユーザーが JSON 内で
+        該当レコードを探せないため。
 
         チェック項目:
           1. prev/next の参照先が出力対象に存在するか

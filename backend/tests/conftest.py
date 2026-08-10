@@ -121,6 +121,15 @@ _ANN_TOKEN_1 = "ann-anntest-001"
 _ANN_TOKEN_2 = "ann-anntest-002"
 _ANN_ADD_EDIT_TOKEN = "annedit-anntest-add-001"
 
+
+def source_of(token: str) -> str:
+    """fixture の source_token 命名規則（実データでは元 nuScenes の token）.
+
+    エクスポートは既定で source_token を出力するため、fixture でも実データ同様に
+    source_token を持たせる。テスト側は期待値をこの関数で組み立てる。
+    """
+    return f"src-{token}"
+
 @pytest.fixture
 async def db_session():
     """テスト用 AsyncSession。テスト終了後にロールバックして副作用を消す。
@@ -615,6 +624,7 @@ async def sample_annotation(db_session: AsyncSession, dataset: dict[str, str]) -
     """
     log = Log(
         token=_ANN_LOG_TOKEN,
+        source_token=source_of(_ANN_LOG_TOKEN),
         dataset_id=dataset["dataset_id"],
         logfile="anntest.log",
         vehicle="test-vehicle-ann",
@@ -626,6 +636,7 @@ async def sample_annotation(db_session: AsyncSession, dataset: dict[str, str]) -
 
     scene = Scene(
         token=_ANN_SCENE_TOKEN,
+        source_token=source_of(_ANN_SCENE_TOKEN),
         dataset_id=dataset["dataset_id"],
         log_token=_ANN_LOG_TOKEN,
         name="scene-anntest-alpha",
@@ -639,6 +650,7 @@ async def sample_annotation(db_session: AsyncSession, dataset: dict[str, str]) -
 
     sample = Sample(
         token=_ANN_SAMPLE_TOKEN,
+        source_token=source_of(_ANN_SAMPLE_TOKEN),
         dataset_id=dataset["dataset_id"],
         scene_token=_ANN_SCENE_TOKEN,
         timestamp=1_000_000,
@@ -650,6 +662,7 @@ async def sample_annotation(db_session: AsyncSession, dataset: dict[str, str]) -
 
     category = Category(
         token=_ANN_CAT_TOKEN,
+        source_token=source_of(_ANN_CAT_TOKEN),
         dataset_id=dataset["dataset_id"],
         name="vehicle.car",
         description=None,
@@ -660,6 +673,7 @@ async def sample_annotation(db_session: AsyncSession, dataset: dict[str, str]) -
     # Instance.first/last_annotation_token は循環FK → None のまま
     instance = Instance(
         token=_ANN_INST_TOKEN,
+        source_token=source_of(_ANN_INST_TOKEN),
         dataset_id=dataset["dataset_id"],
         category_token=_ANN_CAT_TOKEN,
         nbr_annotations=1,
@@ -672,6 +686,7 @@ async def sample_annotation(db_session: AsyncSession, dataset: dict[str, str]) -
     # SampleAnnotationは2件作る（test_list_annotations_offset_shifts_results用）。prev/next は None のまま。
     annotation1 = SampleAnnotation(
         token=_ANN_TOKEN_1,
+        source_token=source_of(_ANN_TOKEN_1),
         dataset_id=dataset["dataset_id"],
         sample_token=_ANN_SAMPLE_TOKEN,
         instance_token=_ANN_INST_TOKEN,
@@ -686,6 +701,7 @@ async def sample_annotation(db_session: AsyncSession, dataset: dict[str, str]) -
     )
     annotation2 = SampleAnnotation(
         token=_ANN_TOKEN_2,
+        source_token=source_of(_ANN_TOKEN_2),
         dataset_id=dataset["dataset_id"],
         sample_token=_ANN_SAMPLE_TOKEN,
         instance_token=_ANN_INST_TOKEN,

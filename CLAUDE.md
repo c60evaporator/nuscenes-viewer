@@ -144,6 +144,16 @@ project-root/
   変換の実装は `app/json_conversion/tokens.py` の `make_token_mapper` のみを使う
 - POST /scenes/import に渡す JSON の token は常に「元データセットの token（source 空間）」。
   DB の既存行を指す参照（calibrated_sensor.sensor_token 等）も同じ規則で変換して解決する
+- **エクスポートは既定で source 空間の token を出力する**（`token_format=source`）。
+  逆変換は uuid5 を逆算できないため DB の `source_token` を引く。実装は
+  `app/services/export_token_map.py` に集約し、builder には書かない
+  （組み立て済みレコードをキー名ルールで一括変換する。`token` / `prev` / `next` /
+  `*_token` / `*_tokens` が対象）。`source_token` が NULL のレコード
+  （`annotation_edits` / `instance_edits` / `map_meta`）は名前空間化後の token のまま出力する。
+  `token_format=internal` は DB 突き合わせ用で、**再インポートには使えない**
+  （source 空間を前提とする import 側で uuid5 が二重に掛かる）
+- URL のパスに現れる token（`/scenes/{token}` 等）は常に **DB の token**。
+  token_format が変えるのはエクスポート JSON の中身だけ
 - リポジトリは dataset_id を自力で推論しない（**引数で必須**。デフォルト値 None を付けない）
 - **JOIN では起点テーブル 1 箇所にだけ dataset_id 条件を付ける**（JOIN 先には付けない）。
   どのテーブルを起点にしたかは必ずコメントで残す
@@ -283,8 +293,8 @@ categories / attributes / visibilities / instances / logs / export**
 | GET | `/api/v1/datasets/{dataset_id}/instances/{token}/annotations` | インスタンスの全アノテーション（timestamp 昇順） |
 | GET | `/api/v1/datasets/{dataset_id}/instances/{token}/best-camera` | インスタンスが最もよく写るカメラチャンネルと sample_data_token |
 | GET | `/api/v1/datasets/{dataset_id}/logs` | ログ一覧 |
-| GET | `/api/v1/datasets/{dataset_id}/export/nuscenes` | 指定データセット全体の nuScenes 形式 ZIP |
-| GET | `/api/v1/datasets/{dataset_id}/export/nuscenes/{scene_token}` | 単一シーンの nuScenes 形式 ZIP |
+| GET | `/api/v1/datasets/{dataset_id}/export/nuscenes` | 指定データセット全体の nuScenes 形式 ZIP（`token_format` 対応） |
+| GET | `/api/v1/datasets/{dataset_id}/export/nuscenes/{scene_token}` | 単一シーンの nuScenes 形式 ZIP（`token_format` 対応） |
 
 フルCRUD（POST/PUT/DELETE）は現時点では annotations と scenes（import/delete）のみ実装。
 将来的に POST/PUT/DELETE を追加する場合は各エンドポイントファイルに追記すること。

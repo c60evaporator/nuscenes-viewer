@@ -709,11 +709,12 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
 
               {/* Sample フィルタ時のスライダーは Sensor と Instance リストの間に置く
                   （Sample 選択が Instance 選択より上位であることを位置で示す）。
-                  親が既に p-3 なので className="" にして余白の二重掛けを避ける。
+                  親が既に p-3 なので左右余白は付けず、上だけ mt-2 で
+                  他のフィルタ同士の間隔（space-y-2）と揃える。
                   このブロックごと編集中ガードに包まれている */}
               {!instanceFilterMode && (
                 <SampleSlider
-                  className=""
+                  className="mt-2"
                   samples={sliderSamples}
                   selectedIndex={sliderIndex}
                   onIndexChange={handleSliderChange}

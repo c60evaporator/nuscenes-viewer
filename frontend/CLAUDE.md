@@ -264,6 +264,27 @@ Instance 画面から遷移した場合（`lockSource === 'instance'`）は `use
 `useEffect` から `imgRef.current?.complete` を確認して呼び出す。
 `useEffect` の依存配列に直接関数を含めると stale closure になるため、このパターンを採用。
 
+### Annotation 画面の左ペイン下部の Sample スライダー
+`components/sample/SampleSlider.tsx` を Sample 画面と共用する（両モードとも `Sample[]` を渡すため）。
+連動先はモードで変わる:
+- Sample フィルタ時（`lockSource !== 'instance'`）→ **Sample フィルタ**（`selectedSampleToken`）
+- Instance フィルタ時（`lockSource === 'instance'`）→ **中央の Sample リスト**（`listSelectedSampleToken`）
+
+Sample 画面から遷移した場合は `lockedSampleToken` が `selectedSampleToken` より優先されるため、
+そのままではスライダーが効かない。**最初のスライダー操作で `unlock()` する**（ロック一式を消す API
+なので Scene ドロップダウンも操作可能になる）。ピン留めされたサンプルから離れた時点で
+「Sample 画面から持ち込んだ選択」という文脈は失われているため、以降は Annotation タブを
+直接開いたときと同じ挙動に揃える。
+
+index は state に持たず token から毎回導出する（`SamplePage` は `useState` + 同期ブロックを
+持つが、同期ずれの余地を作らないため踏襲しない）。
+
+### Annotation 画面のフィルタは主役の 1 本だけ描画する
+Sample / Instance のドロップダウンは、主役でない側が必ず「変更不可の ALL」になり縦を 1 段
+無駄に占有していた。`AnnotationFilter` の `instanceFilterMode` で排他描画にしている
+（外側が `space-y-2` の縦積みなので、消せば Sensor が自動的に 1 段繰り上がる）。
+Instance フィルタは Instance 画面からの遷移でしか設定できないため、隠しても操作性は落ちない。
+
 ### Instance ドロップダウンのロック表示
 `instanceTokenLocked && selectedInstanceToken` かつ `instanceSummaries` が空の場合、
 shadcn Select に値をセットできないため styled `<div>` でトークンを截断表示する。

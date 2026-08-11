@@ -4,6 +4,7 @@ import LeftPane from '@/components/layout/LeftPane'
 import RightPane from '@/components/layout/RightPane'
 import AnnotationFilter from '@/components/annotation/AnnotationFilter'
 import SampleList from '@/components/sample/SampleList'
+import SampleSlider from '@/components/sample/SampleSlider'
 import InstanceList from '@/components/instance/InstanceList'
 import AnnotationViewer from '@/components/annotation/AnnotationViewer'
 import AnnotationEditPanel from '@/components/annotation/AnnotationEditPanel'
@@ -43,6 +44,7 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
   const lockedSampleToken       = useNavigationStore((s) => s.lockedSampleToken)
   const lockedInstanceToken     = useNavigationStore((s) => s.lockedInstanceToken)
   const lockSource              = useNavigationStore((s) => s.lockSource)
+  const unlock                  = useNavigationStore((s) => s.unlock)
 
   // editStore
   const editMode          = useEditStore((s) => s.mode)
@@ -276,6 +278,32 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
     () => samples.filter((s) => instanceSampleTokenSet.has(s.token)),
     [samples, instanceSampleTokenSet],
   )
+
+  // ── 左ペイン下部の Sample スライダー ──────────────────────────────────────
+  // Instance 画面から来たときだけ Instance フィルタが主役。それ以外は Sample フィルタが主役
+  const instanceFilterMode = lockSource === 'instance'
+
+  // 対象: Sample フィルタ時はシーン内の全 sample、
+  // Instance フィルタ時は中央リストと同じ「その instance を含む sample」
+  const sliderSamples = instanceFilterMode ? samplesForInstance : samples
+  const sliderToken   = instanceFilterMode ? listSelectedSampleToken : effectiveSampleToken
+  // index は state に持たず token から毎回導出する（同期ずれの余地を作らない）。
+  // 未選択（-1）は 0 に丸める（SamplePage の既存挙動に合わせる）
+  const sliderIndex   = Math.max(0, sliderSamples.findIndex((s) => s.token === sliderToken))
+
+  const handleSliderChange = (index: number) => {
+    const token = sliderSamples[index]?.token
+    if (!token) return
+    if (instanceFilterMode) {
+      setListSelectedSampleToken(token)   // 中央の Sample リストと連動
+      return
+    }
+    // Sample 画面から来ると lockedSampleToken が優先されて selectedSampleToken が効かない。
+    // 最初のスライダー操作でロックを外し、以降はフィルタもスライダーも自由に動かせるようにする
+    // （unlock はロック一式を消すため Scene ドロップダウンも操作可能になる）
+    if (lockedSampleToken) unlock()
+    setSelectedSampleToken(token)
+  }
 
   // Sample フィルタ変更時にリセット (前回値と比較)
   const prevEffectiveSampleTokenRef = useRef<string | null | undefined>(undefined)
@@ -641,6 +669,7 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
           filter={
             <div style={{ pointerEvents: isEditing ? 'none' : undefined, opacity: isEditing ? 0.45 : undefined }}>
               <AnnotationFilter
+                instanceFilterMode={instanceFilterMode}
                 scenes={locationScenes}
                 selectedSceneToken={selectedSceneToken}
                 onSceneChange={setSelectedSceneToken}
@@ -661,235 +690,247 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
             </div>
           }
           footer={
-            <div className="flex flex-wrap gap-2 px-3 py-2">
-              {/* Edit BBox */}
-              <button
-                disabled={!canEditBBox}
-                className="flex-1 py-1.5 text-xs font-medium rounded text-white"
-                style={{
-                  background: canEditBBox ? '#4A90D9' : '#374151',
-                  cursor:     canEditBBox ? 'pointer' : 'not-allowed',
-                  opacity:    canEditBBox ? 1 : 0.5,
-                  minWidth:   '80px',
-                }}
-                onClick={() => {
-                  if (selectedAnnotation) {
-                    startEditSession(selectedAnnotation)
-                  }
-                }}
-              >
-                Edit BBox
-              </button>
-
-              {/* Delete BBox */}
-              <div className="relative flex-1 group" style={{ minWidth: '80px' }}>
-                  <button
-                      disabled={!canDeleteBBox || deleteAnnotation.isPending}
-                      className="w-full py-1.5 text-xs font-medium rounded text-white"
-                      style={{
-                          background: (canDeleteBBox && !deleteAnnotation.isPending) ? '#DC2626' : '#374151',
-                          cursor:     (canDeleteBBox && !deleteAnnotation.isPending) ? 'pointer' : 'not-allowed',
-                          opacity:    (canDeleteBBox && !deleteAnnotation.isPending) ? 1 : 0.5,
-                      }}
-                      onClick={async () => {
-                          if (!selectedAnnotation) return
-                          const confirmed = window.confirm('Delete this annotation? This cannot be undone in this session.')
-                          if (!confirmed) return
-                          try {
-                              await deleteAnnotation.mutateAsync({
-                                  token:          selectedAnnotation.token,
-                                  sample_token:   selectedAnnotation.sample_token,
-                                  instance_token: selectedAnnotation.instance_token,
-                              })
-                              setListSelectedSampleToken(null)
-                              if (hasSampleFilter && !hasInstanceFilter) setListSelectedInstanceToken(null)
-                          } catch (e) {
-                              if (e instanceof ApiError) {
-                                  if (e.status === 404) {
-                                      setListSelectedSampleToken(null)
-                                      if (hasSampleFilter && !hasInstanceFilter) setListSelectedInstanceToken(null)
-                                  } else {
-                                      alert(`Delete failed: ${e.message}`)
-                                  }
-                              } else {
-                                  alert(`Unexpected error: ${(e as Error).message}`)
-                              }
-                          }
-                      }}
-                  >
-                      {deleteAnnotation.isPending ? 'Deleting...' : 'Delete BBox'}
-                  </button>
-                  {!canDeleteBBox && (
-                      <div
-                          className="
-                              pointer-events-none absolute z-50
-                              left-1/2 -translate-x-1/2 bottom-full mb-2
-                              px-2 py-1.5 rounded
-                              text-xs leading-snug text-gray-200
-                              bg-gray-800 border border-gray-600
-                              opacity-0 group-hover:opacity-100
-                              transition-opacity duration-100
-                              whitespace-normal text-left
-                          "
-                          style={{ width: '220px' }}
-                      >
-                          Only FIRST or LAST annotation<br/> of the instance can be deleted
-                      </div>
-                  )}
+            <>
+              {/* Sample スライダー。編集中はフィルタ・リストと同様に操作不可にする
+                  （サンプルが変わると編集中のセッションが壊れるため） */}
+              <div style={{ pointerEvents: isEditing ? 'none' : undefined, opacity: isEditing ? 0.45 : undefined }}>
+                <SampleSlider
+                  samples={sliderSamples}
+                  selectedIndex={sliderIndex}
+                  onIndexChange={handleSliderChange}
+                />
               </div>
 
-              {/* Add BBox（サンプルフィルタ時 or インスタンスフィルタ時で出し分け） */}
-              {!hasInstanceFilter && (
+              <div className="flex flex-wrap gap-2 px-3 py-2">
+                {/* Edit BBox */}
                 <button
-                  disabled={!canAddBBox}
+                  disabled={!canEditBBox}
                   className="flex-1 py-1.5 text-xs font-medium rounded text-white"
                   style={{
-                    background: canAddBBox ? '#4A90D9' : '#374151',
-                    cursor:     canAddBBox ? 'pointer' : 'not-allowed',
-                    opacity:    canAddBBox ? 1 : 0.5,
+                    background: canEditBBox ? '#4A90D9' : '#374151',
+                    cursor:     canEditBBox ? 'pointer' : 'not-allowed',
+                    opacity:    canEditBBox ? 1 : 0.5,
                     minWidth:   '80px',
                   }}
                   onClick={() => {
-                    const d = computeAddDefaults(effectiveSampleToken ?? '', [1.8, 4.6, 1.5])
-                    const template: Annotation = {
-                      token:            '',
-                      instance_token:   '',
-                      sample_token:     effectiveSampleToken ?? '',
-                      translation:      d.translation,
-                      rotation:         d.rotation,
-                      size:             d.size,
-                      prev:             null,
-                      next:             null,
-                      num_lidar_pts:    0,
-                      num_radar_pts:    0,
-                      visibility_token: null,
-                      category_token:   '',
-                      attributes:       [],
-                      visibility:       null,
+                    if (selectedAnnotation) {
+                      startEditSession(selectedAnnotation)
                     }
-                    startAddSession({
-                      template,
-                      fixedSampleToken:     effectiveSampleToken ?? '',
-                      fixedInstanceToken:   null,
-                      isInstanceSelectable: true,
-                    })
-                    setListSelectedInstanceToken(null)
-                    setListSelectedSampleToken(null)
                   }}
                 >
-                  Add BBox
+                  Edit BBox
                 </button>
-              )}
 
-              {/* Add BBox to prev（インスタンスフィルタ + 最初のサンプルが選択 + scene内に前のサンプルあり） */}
-              {hasInstanceFilter && canAddToPrev && (
-                <button
-                  className="flex-1 py-1.5 text-xs font-medium rounded text-white"
-                  style={{ background: '#4A90D9', cursor: 'pointer', minWidth: '80px' }}
-                  onClick={() => {
-                    const targetToken = prevSampleToken!
-                    const fallbackSize: [number, number, number] =
-                      (targetInstanceCategoryName ? resolveDefaultSize(targetInstanceCategoryName) : null)
-                      ?? [1.8, 4.6, 1.5]
-                    const d = computeAddDefaults(targetToken, fallbackSize)
-                    const template: Annotation = {
-                      token:            '',
-                      instance_token:   effectiveInstanceToken ?? '',
-                      sample_token:     targetToken,
-                      translation:      d.translation,
-                      rotation:         d.rotation,
-                      size:             d.size,
-                      prev:             null,
-                      next:             null,
-                      num_lidar_pts:    0,
-                      num_radar_pts:    0,
-                      visibility_token: null,
-                      category_token:   '',
-                      attributes:       [],
-                      visibility:       null,
-                    }
-                    startAddSession({
-                      template,
-                      fixedSampleToken:     targetToken,
-                      fixedInstanceToken:   effectiveInstanceToken ?? null,
-                      isInstanceSelectable: false,
-                    })
-                  }}
-                >
-                  Add BBox to prev
-                </button>
-              )}
+                {/* Delete BBox */}
+                <div className="relative flex-1 group" style={{ minWidth: '80px' }}>
+                    <button
+                        disabled={!canDeleteBBox || deleteAnnotation.isPending}
+                        className="w-full py-1.5 text-xs font-medium rounded text-white"
+                        style={{
+                            background: (canDeleteBBox && !deleteAnnotation.isPending) ? '#DC2626' : '#374151',
+                            cursor:     (canDeleteBBox && !deleteAnnotation.isPending) ? 'pointer' : 'not-allowed',
+                            opacity:    (canDeleteBBox && !deleteAnnotation.isPending) ? 1 : 0.5,
+                        }}
+                        onClick={async () => {
+                            if (!selectedAnnotation) return
+                            const confirmed = window.confirm('Delete this annotation? This cannot be undone in this session.')
+                            if (!confirmed) return
+                            try {
+                                await deleteAnnotation.mutateAsync({
+                                    token:          selectedAnnotation.token,
+                                    sample_token:   selectedAnnotation.sample_token,
+                                    instance_token: selectedAnnotation.instance_token,
+                                })
+                                setListSelectedSampleToken(null)
+                                if (hasSampleFilter && !hasInstanceFilter) setListSelectedInstanceToken(null)
+                            } catch (e) {
+                                if (e instanceof ApiError) {
+                                    if (e.status === 404) {
+                                        setListSelectedSampleToken(null)
+                                        if (hasSampleFilter && !hasInstanceFilter) setListSelectedInstanceToken(null)
+                                    } else {
+                                        alert(`Delete failed: ${e.message}`)
+                                    }
+                                } else {
+                                    alert(`Unexpected error: ${(e as Error).message}`)
+                                }
+                            }
+                        }}
+                    >
+                        {deleteAnnotation.isPending ? 'Deleting...' : 'Delete BBox'}
+                    </button>
+                    {!canDeleteBBox && (
+                        <div
+                            className="
+                                pointer-events-none absolute z-50
+                                left-1/2 -translate-x-1/2 bottom-full mb-2
+                                px-2 py-1.5 rounded
+                                text-xs leading-snug text-gray-200
+                                bg-gray-800 border border-gray-600
+                                opacity-0 group-hover:opacity-100
+                                transition-opacity duration-100
+                                whitespace-normal text-left
+                            "
+                            style={{ width: '220px' }}
+                        >
+                            Only FIRST or LAST annotation<br/> of the instance can be deleted
+                        </div>
+                    )}
+                </div>
 
-              {/* Add BBox to next（インスタンスフィルタ + 最後のサンプルが選択 + scene内に後のサンプルあり） */}
-              {hasInstanceFilter && canAddToNext && (
-                <button
-                  className="flex-1 py-1.5 text-xs font-medium rounded text-white"
-                  style={{ background: '#4A90D9', cursor: 'pointer', minWidth: '80px' }}
-                  onClick={() => {
-                    const targetToken = nextSampleToken!
-                    const fallbackSize: [number, number, number] =
-                      (targetInstanceCategoryName ? resolveDefaultSize(targetInstanceCategoryName) : null)
-                      ?? [1.8, 4.6, 1.5]
-                    const d = computeAddDefaults(targetToken, fallbackSize)
-                    const template: Annotation = {
-                      token:            '',
-                      instance_token:   effectiveInstanceToken ?? '',
-                      sample_token:     targetToken,
-                      translation:      d.translation,
-                      rotation:         d.rotation,
-                      size:             d.size,
-                      prev:             null,
-                      next:             null,
-                      num_lidar_pts:    0,
-                      num_radar_pts:    0,
-                      visibility_token: null,
-                      category_token:   '',
-                      attributes:       [],
-                      visibility:       null,
-                    }
-                    startAddSession({
-                      template,
-                      fixedSampleToken:     targetToken,
-                      fixedInstanceToken:   effectiveInstanceToken ?? null,
-                      isInstanceSelectable: false,
-                    })
-                  }}
-                >
-                  Add BBox to next
-                </button>
-              )}
+                {/* Add BBox（サンプルフィルタ時 or インスタンスフィルタ時で出し分け） */}
+                {!hasInstanceFilter && (
+                  <button
+                    disabled={!canAddBBox}
+                    className="flex-1 py-1.5 text-xs font-medium rounded text-white"
+                    style={{
+                      background: canAddBBox ? '#4A90D9' : '#374151',
+                      cursor:     canAddBBox ? 'pointer' : 'not-allowed',
+                      opacity:    canAddBBox ? 1 : 0.5,
+                      minWidth:   '80px',
+                    }}
+                    onClick={() => {
+                      const d = computeAddDefaults(effectiveSampleToken ?? '', [1.8, 4.6, 1.5])
+                      const template: Annotation = {
+                        token:            '',
+                        instance_token:   '',
+                        sample_token:     effectiveSampleToken ?? '',
+                        translation:      d.translation,
+                        rotation:         d.rotation,
+                        size:             d.size,
+                        prev:             null,
+                        next:             null,
+                        num_lidar_pts:    0,
+                        num_radar_pts:    0,
+                        visibility_token: null,
+                        category_token:   '',
+                        attributes:       [],
+                        visibility:       null,
+                      }
+                      startAddSession({
+                        template,
+                        fixedSampleToken:     effectiveSampleToken ?? '',
+                        fixedInstanceToken:   null,
+                        isInstanceSelectable: true,
+                      })
+                      setListSelectedInstanceToken(null)
+                      setListSelectedSampleToken(null)
+                    }}
+                  >
+                    Add BBox
+                  </button>
+                )}
 
-              {/* インスタンスフィルタ時、どちらの条件も非該当の場合は disabled Add BBox を表示 */}
-              {hasInstanceFilter && !canAddToPrev && !canAddToNext && (
-                <button
-                  disabled
-                  className="flex-1 py-1.5 text-xs font-medium rounded text-white"
-                  style={{ background: '#374151', cursor: 'not-allowed', opacity: 0.5, minWidth: '80px' }}
-                >
-                  Add BBox
-                </button>
-              )}
+                {/* Add BBox to prev（インスタンスフィルタ + 最初のサンプルが選択 + scene内に前のサンプルあり） */}
+                {hasInstanceFilter && canAddToPrev && (
+                  <button
+                    className="flex-1 py-1.5 text-xs font-medium rounded text-white"
+                    style={{ background: '#4A90D9', cursor: 'pointer', minWidth: '80px' }}
+                    onClick={() => {
+                      const targetToken = prevSampleToken!
+                      const fallbackSize: [number, number, number] =
+                        (targetInstanceCategoryName ? resolveDefaultSize(targetInstanceCategoryName) : null)
+                        ?? [1.8, 4.6, 1.5]
+                      const d = computeAddDefaults(targetToken, fallbackSize)
+                      const template: Annotation = {
+                        token:            '',
+                        instance_token:   effectiveInstanceToken ?? '',
+                        sample_token:     targetToken,
+                        translation:      d.translation,
+                        rotation:         d.rotation,
+                        size:             d.size,
+                        prev:             null,
+                        next:             null,
+                        num_lidar_pts:    0,
+                        num_radar_pts:    0,
+                        visibility_token: null,
+                        category_token:   '',
+                        attributes:       [],
+                        visibility:       null,
+                      }
+                      startAddSession({
+                        template,
+                        fixedSampleToken:     targetToken,
+                        fixedInstanceToken:   effectiveInstanceToken ?? null,
+                        isInstanceSelectable: false,
+                      })
+                    }}
+                  >
+                    Add BBox to prev
+                  </button>
+                )}
 
-              {/* Skip and Add BBox to next/prev（add モード + instance フィルタ + さらに飛ばせる場合） */}
-              {canSkipToNext && (
-                <button
-                  className="flex-1 py-1.5 text-xs font-medium rounded text-white"
-                  style={{ background: '#2D6FA8', cursor: 'pointer', minWidth: '80px' }}
-                  onClick={handleSkipToNext}
-                >
-                  Skip and Add BBox to next
-                </button>
-              )}
-              {canSkipToPrev && (
-                <button
-                  className="flex-1 py-1.5 text-xs font-medium rounded text-white"
-                  style={{ background: '#2D6FA8', cursor: 'pointer', minWidth: '80px' }}
-                  onClick={handleSkipToPrev}
-                >
-                  Skip and Add BBox to prev
-                </button>
-              )}
-            </div>
+                {/* Add BBox to next（インスタンスフィルタ + 最後のサンプルが選択 + scene内に後のサンプルあり） */}
+                {hasInstanceFilter && canAddToNext && (
+                  <button
+                    className="flex-1 py-1.5 text-xs font-medium rounded text-white"
+                    style={{ background: '#4A90D9', cursor: 'pointer', minWidth: '80px' }}
+                    onClick={() => {
+                      const targetToken = nextSampleToken!
+                      const fallbackSize: [number, number, number] =
+                        (targetInstanceCategoryName ? resolveDefaultSize(targetInstanceCategoryName) : null)
+                        ?? [1.8, 4.6, 1.5]
+                      const d = computeAddDefaults(targetToken, fallbackSize)
+                      const template: Annotation = {
+                        token:            '',
+                        instance_token:   effectiveInstanceToken ?? '',
+                        sample_token:     targetToken,
+                        translation:      d.translation,
+                        rotation:         d.rotation,
+                        size:             d.size,
+                        prev:             null,
+                        next:             null,
+                        num_lidar_pts:    0,
+                        num_radar_pts:    0,
+                        visibility_token: null,
+                        category_token:   '',
+                        attributes:       [],
+                        visibility:       null,
+                      }
+                      startAddSession({
+                        template,
+                        fixedSampleToken:     targetToken,
+                        fixedInstanceToken:   effectiveInstanceToken ?? null,
+                        isInstanceSelectable: false,
+                      })
+                    }}
+                  >
+                    Add BBox to next
+                  </button>
+                )}
+
+                {/* インスタンスフィルタ時、どちらの条件も非該当の場合は disabled Add BBox を表示 */}
+                {hasInstanceFilter && !canAddToPrev && !canAddToNext && (
+                  <button
+                    disabled
+                    className="flex-1 py-1.5 text-xs font-medium rounded text-white"
+                    style={{ background: '#374151', cursor: 'not-allowed', opacity: 0.5, minWidth: '80px' }}
+                  >
+                    Add BBox
+                  </button>
+                )}
+
+                {/* Skip and Add BBox to next/prev（add モード + instance フィルタ + さらに飛ばせる場合） */}
+                {canSkipToNext && (
+                  <button
+                    className="flex-1 py-1.5 text-xs font-medium rounded text-white"
+                    style={{ background: '#2D6FA8', cursor: 'pointer', minWidth: '80px' }}
+                    onClick={handleSkipToNext}
+                  >
+                    Skip and Add BBox to next
+                  </button>
+                )}
+                {canSkipToPrev && (
+                  <button
+                    className="flex-1 py-1.5 text-xs font-medium rounded text-white"
+                    style={{ background: '#2D6FA8', cursor: 'pointer', minWidth: '80px' }}
+                    onClick={handleSkipToPrev}
+                  >
+                    Skip and Add BBox to prev
+                  </button>
+                )}
+              </div>
+            </>
           }
         >
           <div style={{ pointerEvents: isEditing ? 'none' : undefined, opacity: isEditing ? 0.45 : undefined, height: '100%' }}>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCurrentDataset } from '@/api/datasets'
+import ChangeDatasetModal from './ChangeDatasetModal'
 
 import HamburgerIcon from '@/assets/icons/hamburger.svg?react'
 import DatasetIcon   from '@/assets/icons/dataset.svg?react'
@@ -27,6 +28,10 @@ const MENU_ITEMS: MenuItem[] = [
 
 export default function HamburgerMenu() {
   const [open, setOpen] = useState(false)
+  // Change Dataset モーダルはこのコンポーネントが所有する（Radix は body へ portal するので
+  // ネスト位置は問題にならない）。「未選択なら自動で開く」を実装するときは、
+  // Header より上の階層から開けるようこの state をストアへ持ち上げること。
+  const [datasetModalOpen, setDatasetModalOpen] = useState(false)
   const containerRef    = useRef<HTMLDivElement>(null)
   const buttonRef       = useRef<HTMLButtonElement>(null)
   const currentDataset  = useCurrentDataset()
@@ -57,10 +62,13 @@ export default function HamburgerMenu() {
   }, [open, close])
 
   const handleSelect = (id: MenuItemId) => {
-    // TODO: 各項目の処理は未実装。
-    // 仕様は design_document/frontend/HamburgerMenu.md に後述される予定
-    void id
     close()
+    if (id === 'change-dataset') {
+      setDatasetModalOpen(true)
+      return
+    }
+    // TODO: Settings / Account / Help / Log out は未実装。
+    // 仕様は design_document/frontend/HamburgerMenu.md に後述される予定
   }
 
   return (
@@ -107,6 +115,8 @@ export default function HamburgerMenu() {
           ))}
         </div>
       )}
+
+      <ChangeDatasetModal open={datasetModalOpen} onOpenChange={setDatasetModalOpen} />
     </div>
   )
 }

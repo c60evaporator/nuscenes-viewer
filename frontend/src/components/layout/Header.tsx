@@ -101,15 +101,6 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
     }
   }, [noMapSet, activeTab, onTabChange])
 
-  const handleDatasetChange = useCallback((datasetId: string) => {
-    setDataset(datasetId)
-    // 画面遷移ロック（Scene→Sample 等）は前データセットの token を握っているため必ず解除する
-    unlock()
-    // 安全網: queryKey に datasetId を入れ忘れた経路があっても
-    // 前データセットのキャッシュが表示されないようにする（datasets 一覧だけは残す）
-    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'datasets' })
-  }, [setDataset, unlock, queryClient])
-
   const handleTabChange = (tab: TabId) => {
     unlock()
     onTabChange(tab)
@@ -118,25 +109,6 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
   return (
     // relative + z-50: ハンバーガーメニューを地図やセンサー画像の上に重ねるため
     <header className="relative z-50 flex items-center h-12 bg-black px-3 gap-3 flex-shrink-0">
-      {/* Dataset プルダウン */}
-      <div className="flex-shrink-0 w-48">
-        <Select
-          value={currentDatasetId ?? ''}
-          onValueChange={handleDatasetChange}
-        >
-          <SelectTrigger className="h-8 text-xs bg-gray-800 border-gray-600 text-white">
-            <SelectValue placeholder="Dataset" />
-          </SelectTrigger>
-          <SelectContent>
-            {datasets.map(ds => (
-              <SelectItem key={ds.id} value={ds.id} className="text-xs">
-                {ds.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
       {/* Location プルダウン（logs 由来。マップの有無に関わらず常に有効） */}
       <div className="flex-shrink-0 w-48">
         <Select

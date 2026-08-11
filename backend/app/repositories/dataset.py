@@ -177,6 +177,45 @@ class DatasetRepository:
         )
         return set(result.scalars().all())
 
+    # ── 統計（GET /datasets/{id}/stats 用） ──────────────────────────────────
+    # どのカウントも (dataset_id) の btree で index-only scan になる。
+    # sample_data / ego_poses（trainval で各 263 万行）は仕様に含まれないので数えない。
+
+    async def count_rows(self, model, dataset_id: str) -> int:
+        """dataset に属する行数（dataset_id カラムを持つモデル用）."""
+        return (await self.db.execute(
+            select(func.count()).select_from(model).where(model.dataset_id == dataset_id)
+        )).scalar_one()
+
+    async def get_annotation_edit_counts(
+        self, dataset_id: str
+    ) -> dict[str, tuple[int, int]]:
+        """{edit_type: (行数, base_token の異なり数)} を 1 クエリで返す.
+
+        delete は「同じ base_token を複数回消しても 1 件」として数える必要があるため
+        異なり数を使う（SQL の COUNT(DISTINCT ...) は NULL を無視するので、
+        AnnotationRepository.get_all の `if e.base_token` と同じ結果になる）。
+        """
+        result = await self.db.execute(
+            select(
+                AnnotationEdit.edit_type,
+                func.count(),
+                func.count(distinct(AnnotationEdit.base_token)),
+            )
+            .where(AnnotationEdit.dataset_id == dataset_id)
+            .group_by(AnnotationEdit.edit_type)
+        )
+        return {row[0]: (row[1], row[2]) for row in result.all()}
+
+    async def get_sensor_channels(self, dataset_id: str) -> list[str]:
+        """このデータセットの sensors に現れる channel（SensorRepository と同じ並び）."""
+        result = await self.db.execute(
+            select(distinct(Sensor.channel))
+            .where(Sensor.dataset_id == dataset_id)
+            .order_by(Sensor.channel)
+        )
+        return list(result.scalars().all())
+
     async def create(
         self,
         *,

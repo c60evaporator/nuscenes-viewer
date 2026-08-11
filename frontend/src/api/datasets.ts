@@ -1,13 +1,30 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiFetch } from './client'
 import { useViewerStore } from '@/store/viewerStore'
-import type { Dataset } from '../types/dataset'
+import type { Dataset, DatasetStats } from '../types/dataset'
 import type { PaginatedResponse } from '../types/common'
 
 export function useDatasets() {
   return useQuery({
     queryKey: ['datasets'],
     queryFn:  () => apiFetch<PaginatedResponse<Dataset>>('/datasets?limit=500&offset=0'),
+  })
+}
+
+/**
+ * 指定データセットの統計情報。Change Dataset モーダルの詳細ペインで使う。
+ *
+ * `/datasets/...` は dataset スコープ外なので、apiUrl は URL を書き換えず
+ * ここで渡した ID がそのまま使われる（＝選択中でないデータセットも参照できる）。
+ * 件数はサーバ側で COUNT するため、一覧をクリックして回るたびに数え直さないよう
+ * staleTime を長めに取る。
+ */
+export function useDatasetStats(datasetId: string | null) {
+  return useQuery({
+    queryKey: ['dataset-stats', datasetId],
+    queryFn:  () => apiFetch<DatasetStats>(`/datasets/${datasetId}/stats`),
+    enabled:  !!datasetId,
+    staleTime: 5 * 60 * 1000,
   })
 }
 

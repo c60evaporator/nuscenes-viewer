@@ -32,14 +32,19 @@ nuscenes-viewerのフロントエンド
 ## レイアウト共通仕様
 - 全体: 3ペイン構成（左280px固定 / 中央flex / 右280px固定）
 - ヘッダー: 上部固定バー（黒背景）
-  - 左端: Dataset プルダウン + Location プルダウン
+  - 左端: Location プルダウン（データセット名はヘッダーに出さない。
+    現在のデータセットは ☰ 内の `Current set:` で確認する）
   - 中央: Scene/Sample/Instance/Annotation/Map/Sample&Map タブ
   - アクティブタブは青文字
   - 右端: ハンバーガーボタン（`components/layout/HamburgerMenu.tsx`）。クリックで
     Change Dataset / Settings / Account / Help / Log out のメニューを開く。
-    仕様は`design_document/frontend/HamburgerMenu.md`。**各項目の処理は未実装**（押すと閉じるだけ）
-  - Dataset プルダウンは Change Dataset ダイアログを実装するまでの暫定。
-    実装時にモックアップどおりヘッダーから外す
+    仕様は`design_document/frontend/HamburgerMenu.md`。
+    **Change Dataset 以外の処理は未実装**（押すと閉じるだけ）
+- **データセットの切り替えは ☰ → Change Dataset のモーダルからのみ行う**
+  （`components/layout/ChangeDatasetModal.tsx`）。ヘッダーにプルダウンは置かない
+- 切り替えの副作用は `hooks/useSwitchDataset.ts` に集約する
+  （viewerStore のリセット / navigationStore の unlock / editStore の endSession /
+  queryClient.removeQueries）。直接 `setDataset` を呼ばないこと
 - 左ペイン: 上部フィルタ群（濃いグレー背景） + リスト（白背景・枠線あり）
 - 右ペイン: テキスト情報エリア + 下部にアクションボタン（青）
 - ボタン色: #4A90D9（青）

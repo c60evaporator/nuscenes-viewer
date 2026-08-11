@@ -5,7 +5,8 @@ from app.converters.dataset import DatasetConverter
 from app.dependencies import get_db
 from app.repositories.dataset import DatasetRepository, MapSetRepository
 from app.schemas.common import PaginatedResponse
-from app.schemas.dataset import DatasetResponse, MapSetResponse
+from app.schemas.dataset import DatasetResponse, DatasetStatsResponse, MapSetResponse
+from app.services.dataset_stats_service import build_dataset_stats
 
 router = APIRouter(tags=["datasets"])
 
@@ -31,6 +32,20 @@ async def get_dataset_by_id(dataset_id: str, db: AsyncSession = Depends(get_db))
     if dataset is None:
         raise HTTPException(status_code=404, detail=f"Dataset not found: {dataset_id}")
     return DatasetConverter.to_response(dataset, await repo.get_map_set_name(dataset))
+
+
+@router.get("/datasets/{dataset_id}/stats", response_model=DatasetStatsResponse)
+async def get_dataset_stats(dataset_id: str, db: AsyncSession = Depends(get_db)):
+    """データセットの統計情報（Change Dataset モーダルの詳細ペイン用）.
+
+    「まだ選択していないデータセット」の中身を見るためのものなので、
+    URL に {dataset_id} を含むが **dataset スコープ外**（router.py の
+    DATASET_SCOPED_PREFIX は付けない）。
+    """
+    dataset = await DatasetRepository(db).get_by_id(dataset_id)
+    if dataset is None:
+        raise HTTPException(status_code=404, detail=f"Dataset not found: {dataset_id}")
+    return await build_dataset_stats(db, dataset)
 
 
 @router.get("/map-sets", response_model=PaginatedResponse[MapSetResponse])

@@ -13,6 +13,21 @@ export interface Dataset {
   map_set_name: string | null
 }
 
+/**
+ * データセットの統計情報（GET /datasets/{id}/stats）。
+ * 各件数は対応する一覧エンドポイントの total と一致する定義。
+ */
+export interface DatasetStats {
+  scene_count:      number
+  sample_count:     number
+  instance_count:   number
+  annotation_count: number
+  log_count:        number
+  locations:        string[]
+  map_set_name:     string | null
+  sensor_channels:  string[]
+}
+
 export interface MapSet {
   id:          string
   name:        string

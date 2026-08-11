@@ -268,6 +268,7 @@ categories / attributes / visibilities / instances / logs / export**
 |--------|------|------|
 | GET | `/api/v1/datasets` | データセット一覧（map_set_name 付き。dataset_id 不要） |
 | GET | `/api/v1/datasets/{id}` | データセット1件（dataset_id 不要） |
+| GET | `/api/v1/datasets/{id}/stats` | データセットの統計（件数 / locations / sensor_channels。**スコープ外**） |
 | GET | `/api/v1/map-sets` | マップセット一覧（dataset_id 不要） |
 | GET | `/api/v1/datasets/{dataset_id}/scenes` | シーン一覧（limit/offset） |
 | GET | `/api/v1/datasets/{dataset_id}/scenes/{token}` | シーン1件 |

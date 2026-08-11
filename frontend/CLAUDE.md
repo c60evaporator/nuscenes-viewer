@@ -264,26 +264,57 @@ Instance 画面から遷移した場合（`lockSource === 'instance'`）は `use
 `useEffect` から `imgRef.current?.complete` を確認して呼び出す。
 `useEffect` の依存配列に直接関数を含めると stale closure になるため、このパターンを採用。
 
-### Annotation 画面の左ペイン下部の Sample スライダー
+### Annotation 画面の Sample スライダー
 `components/sample/SampleSlider.tsx` を Sample 画面と共用する（両モードとも `Sample[]` を渡すため）。
-連動先はモードで変わる:
-- Sample フィルタ時（`lockSource !== 'instance'`）→ **Sample フィルタ**（`selectedSampleToken`）
-- Instance フィルタ時（`lockSource === 'instance'`）→ **中央の Sample リスト**（`listSelectedSampleToken`）
+**連動先も配置もモードで変わる**:
 
-Sample 画面から遷移した場合は `lockedSampleToken` が `selectedSampleToken` より優先されるため、
-そのままではスライダーが効かない。**最初のスライダー操作で `unlock()` する**（ロック一式を消す API
-なので Scene ドロップダウンも操作可能になる）。ピン留めされたサンプルから離れた時点で
-「Sample 画面から持ち込んだ選択」という文脈は失われているため、以降は Annotation タブを
-直接開いたときと同じ挙動に揃える。
+| | Sample フィルタ時（`lockSource !== 'instance'`） | Instance フィルタ時（`lockSource === 'instance'`） |
+|---|---|---|
+| 連動先 | Sample 選択そのもの（`selectedSampleToken`） | 中央の Sample リスト（`listSelectedSampleToken`） |
+| 配置 | **フィルタ欄の末尾**（Sensor と Instance リストの間） | フッター（ボタン群の上） |
+| 役割 | 絞り込み条件 | リストの走査 |
+
+Sample フィルタ時は Sample 選択が Instance 選択より上位であることを位置で示すためフィルタ欄に置く。
+フィルタ欄（`LeftPane` の `filter` = `p-3`）に入れると `SampleSlider` 側の `px-3 py-2` と
+二重になるので、`className=""` を渡して親の余白に任せる（`className` は任意 prop・既定は従来値）。
+フィルタ欄は編集中ガードに包まれているため、追加のガード無しで編集中は操作不可になる。
 
 index は state に持たず token から毎回導出する（`SamplePage` は `useState` + 同期ブロックを
 持つが、同期ずれの余地を作らないため踏襲しない）。
 
-### Annotation 画面のフィルタは主役の 1 本だけ描画する
-Sample / Instance のドロップダウンは、主役でない側が必ず「変更不可の ALL」になり縦を 1 段
-無駄に占有していた。`AnnotationFilter` の `instanceFilterMode` で排他描画にしている
-（外側が `space-y-2` の縦積みなので、消せば Sensor が自動的に 1 段繰り上がる）。
-Instance フィルタは Instance 画面からの遷移でしか設定できないため、隠しても操作性は落ちない。
+### Annotation 画面の Sample 選択（ドロップダウン廃止・既定で先頭サンプル）
+Sample の選択手段は**スライダーだけ**にした（ドロップダウンと二重で冗長だったため）。
+これに伴い `effectiveSampleToken` から `lockedSampleToken` 優先を外している:
+
+```
+lockSource === 'instance' ? null : selectedSampleToken
+```
+
+Sample 画面から遷移したときの引き継ぎは `selectedSampleToken` の初期値
+（`lockedSampleToken ?? null`）が担うので成立し、以降はスライダーがそのまま効く。
+**Scene のロックは維持される**（別シーンを見たいときはタブを押し直す＝遷移時に unlock される）。
+`lockedSampleToken` を優先していた頃はスライダーを効かせるために `unlock()` していたが、
+ドロップダウンが無くなると「Scene が突然選択可能になる」だけの見えない副作用になるため撤回した。
+
+Sample フィルタ時は**既定で先頭サンプルを選ぶ**（中央ペインが空のまま始まらないように）。
+Scene 切り替え時も同様（リセット → 新シーンの先頭）。`useSamples` は `placeholderData` を
+持たず切り替え中は空配列になるので、旧シーンのサンプルを誤って選ぶことはない。
+
+### Annotation 画面でサンプルを変えたときのインスタンス選択
+選択中インスタンスが**新しいサンプルにも含まれるなら選択を維持**し、含まれなければ解除する。
+判定は `useSampleInstances` の結果（`instanceSummaries`）に対して行うが、この hook は
+`placeholderData` を持たずサンプル切り替え中は `undefined` になるため、
+**一覧が届くまで判定しない**（届く前に判定すると Sample 画面から引き継いだ選択まで消える）。
+
+該当アノテーションの選択は `selectedAnnotation` が `instance_token` から引き当てるので自動追従する。
+add モードでは `listSelectedInstanceToken` は null で、インスタンス選択は
+`editSession.draft.instance_token` 側に載っているため、この判定の影響を受けない。
+
+### Annotation 画面の Instance ドロップダウンは主役のときだけ描画する
+Instance フィルタは Instance 画面からの遷移でしか設定できず、それ以外では必ず
+「変更不可の ALL」になり縦を 1 段無駄に占有していた。`AnnotationFilter` の
+`instanceFilterMode` で出し分けている（外側が `space-y-2` の縦積みなので、
+消せば Sensor が自動的に 1 段繰り上がる）。
 
 ### Instance ドロップダウンのロック表示
 `instanceTokenLocked && selectedInstanceToken` かつ `instanceSummaries` が空の場合、

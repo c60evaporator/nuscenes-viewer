@@ -4,6 +4,8 @@ interface SampleSliderProps {
   samples:       Sample[]   // timestamp 昇順
   selectedIndex: number
   onIndexChange: (index: number) => void
+  /** 外側 div のクラス。フィルタ欄（既に p-3）に置くときは "" を渡して余白の二重掛けを避ける */
+  className?:    string
 }
 
 function formatTimestamp(ts: number): string {
@@ -12,10 +14,15 @@ function formatTimestamp(ts: number): string {
   })
 }
 
-export default function SampleSlider({ samples, selectedIndex, onIndexChange }: SampleSliderProps) {
+export default function SampleSlider({
+  samples,
+  selectedIndex,
+  onIndexChange,
+  className = 'px-3 py-2',
+}: SampleSliderProps) {
   if (samples.length === 0) {
     return (
-      <div className="px-3 py-2">
+      <div className={className}>
         <p className="text-gray-300 text-xs font-medium mb-1">Sample</p>
         <p className="text-gray-400 text-xs">サンプルなし</p>
       </div>
@@ -25,7 +32,7 @@ export default function SampleSlider({ samples, selectedIndex, onIndexChange }: 
   const current = samples[selectedIndex]
 
   return (
-    <div className="px-3 py-2">
+    <div className={className}>
       <p className="text-gray-300 text-xs font-medium mb-1">
         Sample ({selectedIndex + 1} / {samples.length})
       </p>

@@ -44,7 +44,6 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
   const lockedSampleToken       = useNavigationStore((s) => s.lockedSampleToken)
   const lockedInstanceToken     = useNavigationStore((s) => s.lockedInstanceToken)
   const lockSource              = useNavigationStore((s) => s.lockSource)
-  const unlock                  = useNavigationStore((s) => s.unlock)
 
   // editStore
   const editMode          = useEditStore((s) => s.mode)
@@ -76,6 +75,7 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
 
   // ロック判定
   const sceneTokenLocked    = !!lockedSceneToken
+  // Sample ドロップダウンは廃止したので、これは Scene 変更時リセットのガード専用
   const sampleTokenLocked   = (lockSource === 'sample' && !!lockedSampleToken) || lockSource === 'instance'
   const instanceTokenLocked = lockSource !== 'instance' || !!lockedInstanceToken
 
@@ -154,7 +154,9 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
   }, [selectedSceneToken, sampleTokenLocked])
 
   // 有効なサンプルトークン（フィルタ）
-  const effectiveSampleToken = lockSource === 'instance' ? null : (lockedSampleToken ?? selectedSampleToken)
+  // lockedSampleToken を優先しないのは、Sample 画面から来た場合でもスライダーで動かせるようにするため。
+  // 遷移元サンプルの引き継ぎは selectedSampleToken の初期値（lockedSampleToken ?? null）が担う
+  const effectiveSampleToken = lockSource === 'instance' ? null : selectedSampleToken
 
   // Instance サマリ（Sample に紐づく）
   const { data: instanceSummaries } = useSampleInstances(effectiveSampleToken)
@@ -298,23 +300,44 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
       setListSelectedSampleToken(token)   // 中央の Sample リストと連動
       return
     }
-    // Sample 画面から来ると lockedSampleToken が優先されて selectedSampleToken が効かない。
-    // 最初のスライダー操作でロックを外し、以降はフィルタもスライダーも自由に動かせるようにする
-    // （unlock はロック一式を消すため Scene ドロップダウンも操作可能になる）
-    if (lockedSampleToken) unlock()
     setSelectedSampleToken(token)
   }
 
-  // Sample フィルタ変更時にリセット (前回値と比較)
+  // Sample フィルタ時は既定で先頭サンプルを選ぶ（中央ペインが空のまま始まらないように）。
+  // Sample 画面から遷移した場合は selectedSampleToken の初期値が入っているので素通りする。
+  // Scene を切り替えたときは下のリセットで null に戻るため、新シーンの先頭が選ばれる。
+  // useSamples は placeholderData を持たず切り替え中は samples が空になるので、
+  // 旧シーンのサンプルを誤って選ぶことはない
+  useEffect(() => {
+    if (instanceFilterMode) return
+    if (selectedSampleToken !== null) return
+    if (samples.length === 0) return
+    setSelectedSampleToken(samples[0].token)
+  }, [instanceFilterMode, selectedSampleToken, samples])
+
+  // Sample フィルタ変更時: 編集セッションは必ず終了する（別サンプルの annotation を掴んでいるため）。
+  // インスタンス選択は「新しいサンプルにも含まれるか」で決めるので、ここでは触らない
   const prevEffectiveSampleTokenRef = useRef<string | null | undefined>(undefined)
   useEffect(() => {
       if (prevEffectiveSampleTokenRef.current !== undefined &&
           prevEffectiveSampleTokenRef.current !== effectiveSampleToken) {
-          setListSelectedInstanceToken(null)
           endSession()
       }
       prevEffectiveSampleTokenRef.current = effectiveSampleToken
   }, [effectiveSampleToken, endSession])
+
+  // 選択中インスタンスが現在のサンプルに存在しなければ選択を解除する（存在すれば維持）。
+  // 該当アノテーションの選択は selectedAnnotation が instance_token から引き当てるので自動追従する。
+  // useSampleInstances は placeholderData を持たずサンプル切り替え中は undefined になるため、
+  // 一覧が届くまで判定しない（届く前に判定すると遷移元から引き継いだ選択まで消える）
+  useEffect(() => {
+      if (instanceFilterMode) return
+      if (!listSelectedInstanceToken) return
+      if (instanceSummaries === undefined) return
+      if (!instanceSummaries.some((is) => is.instance_token === listSelectedInstanceToken)) {
+          setListSelectedInstanceToken(null)
+      }
+  }, [instanceFilterMode, listSelectedInstanceToken, instanceSummaries])
 
   // Instance フィルタ変更時にリセット (前回値と比較)
   const prevEffectiveInstanceTokenRef = useRef<string | null | undefined>(undefined)
@@ -674,10 +697,6 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
                 selectedSceneToken={selectedSceneToken}
                 onSceneChange={setSelectedSceneToken}
                 sceneTokenLocked={sceneTokenLocked}
-                samples={samples}
-                selectedSampleToken={effectiveSampleToken}
-                onSampleChange={setSelectedSampleToken}
-                sampleTokenLocked={sampleTokenLocked}
                 instanceSummaries={instanceSummaries ?? []}
                 selectedInstanceToken={effectiveInstanceToken}
                 onInstanceChange={setSelectedInstanceToken}
@@ -687,19 +706,33 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
                 onSensorChange={setSelectedSensorChannel}
                 sensorDisabled={!sensorEnabled}
               />
-            </div>
-          }
-          footer={
-            <>
-              {/* Sample スライダー。編集中はフィルタ・リストと同様に操作不可にする
-                  （サンプルが変わると編集中のセッションが壊れるため） */}
-              <div style={{ pointerEvents: isEditing ? 'none' : undefined, opacity: isEditing ? 0.45 : undefined }}>
+
+              {/* Sample フィルタ時のスライダーは Sensor と Instance リストの間に置く
+                  （Sample 選択が Instance 選択より上位であることを位置で示す）。
+                  親が既に p-3 なので className="" にして余白の二重掛けを避ける。
+                  このブロックごと編集中ガードに包まれている */}
+              {!instanceFilterMode && (
                 <SampleSlider
+                  className=""
                   samples={sliderSamples}
                   selectedIndex={sliderIndex}
                   onIndexChange={handleSliderChange}
                 />
-              </div>
+              )}
+            </div>
+          }
+          footer={
+            <>
+              {/* Instance フィルタ時のスライダーは中央の Sample リストの走査用なのでフッターに置く */}
+              {instanceFilterMode && (
+                <div style={{ pointerEvents: isEditing ? 'none' : undefined, opacity: isEditing ? 0.45 : undefined }}>
+                  <SampleSlider
+                    samples={sliderSamples}
+                    selectedIndex={sliderIndex}
+                    onIndexChange={handleSliderChange}
+                  />
+                </div>
+              )}
 
               <div className="flex flex-wrap gap-2 px-3 py-2">
                 {/* Edit BBox */}

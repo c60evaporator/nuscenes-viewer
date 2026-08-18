@@ -2,202 +2,307 @@
 
 教師なしで3D bounding boxとクラスラベルを高精度で推定するパイプラインを構築する
 
-## 処理フロー
+## パイプライン一覧
 
-以下3種類のタスクを解く基盤モデルベースのパイプラインを用いる
+以下の4種類のパイプラインから選択する（パイプライン2はなくてもいいかも。とりあえず1,3,4を作る）
 
-||タスク名|概要|
-|---|---|---|
-|A|Zero-shot 2D instance segmentation|カメラ画像から物体候補のマスクを得る|
-|B|Zero-shot classification|物体候補周辺の切り出し画像からクラスラベルを当てる|
-|C|3D bounding box generation|物体候補のマスクに3D bounding boxを割り当てる|
+1. 3D Det / Tracking
+2. Instance Seg / Tracking / Depth & Box Fit
+3. 2D Det / Instance-Tracking / Depth＆Box Fit
+4. Instance-Tracking / Depth＆Box Fit
 
-フローを図示すると、マルチカメラ画像（＋LiDARがあればLiDAR点群も）を入力として、以下のようにバウンディングボックスとクラスラベルのセットを得る
+
+## 処理フロー概要
+
+### パイプライン1. 3D Det / Tracking
 
 ```mermaid
 flowchart TD
-    input_image((Surround<br>camera images))
-    %% Zero-shot 2D instance segmentation
-    instance_seg[A. Zero-shot 2D instance segmentation]
-    instance_mask((Instance<br>mask))
-    zeroshot_cls[B. Zero-shot classification]
-    class_label((Class<br>label))
-    lidar((Lidar pointcloud<br>（あれば）))
-    3d_bbox_gen[C. 3D bounding box generation]
-    3d_bbox_prop((3D bounding<br>box proposal))
-    input_image --> instance_seg
-    instance_seg --> instance_mask
-    instance_mask --> zeroshot_cls
-    input_image --> zeroshot_cls
-    zeroshot_cls --> class_label
-    instance_mask --> 3d_bbox_gen
-    lidar --> 3d_bbox_gen
-    input_image --> 3d_bbox_gen
-    3d_bbox_gen --> 3d_bbox_prop
+    input_images((Multi frame<br>Surround camera images))
+    lidars((Multi frame<br>Lidar pointcloud))
+    %% 3d object detection
+    subgraph 3d_det_sub["3D Object Detectionタブ"]
+        loop_frames@{ shape: notch-pent, label: "for each frame" }
+        sample((Sample))
+        3d_det[3D Object Detection<br>（OBJECT_DETECTION_3D<br>エージェント）]
+        3d_det_output((Detection3DOutput))
+        loop_frames_end[end for]
+        manual_3dbox_fix@{ shape: trap-t, label: "Manual 3d bbox fix" }
+        loop_frames --> sample
+        sample --> 3d_det
+        3d_det --> 3d_det_output
+        3d_det_output --> loop_frames_end
+        loop_frames_end --> manual_3dbox_fix
+    end
+    style 3d_det_sub fill:#efe
+    input_images --> loop_frames
+    lidars --> loop_frames
 
-    classDef Model fill:#efe,color:#111,stroke:#333;
+    %% 3d tracking
+    subgraph 3d_tracking_sub["Trackingタブ"]
+        3d_tracking_input((Tracking3DInput))
+        3d_tracking[3D Tracking<br>OBJECT_TRACKING_3D<br>エージェント）]
+        3d_tracking_output((Detection3DSequence))
+        manual_3dbox_fix --> 3d_tracking_input
+        3d_tracking_input --> 3d_tracking
+        3d_tracking --> 3d_tracking_output
+    end
+    style 3d_tracking_sub fill:#efe
+
+    final_3d_bboxes((Final 3D Bboxes))
+    3d_tracking_output --> final_3d_bboxes
+
+    classDef Agent fill:#f36c21,color:#fff,stroke:#333;
+    classDef Process fill:#6495ed,color:#fff,stroke:#333;
+    classDef Manual fill:#b33,color:#fff,stroke:#333;
     classDef Data fill:#292,color:#fff,stroke:#333;
 
-    class instance_seg,zeroshot_cls,3d_bbox_gen Model;
-    class input_image,instance_mask,cropped_image,class_label,lidar,3d_bbox_prop Data;
+    class 3d_det,3d_tracking Agent;
+    class input_images,lidars,sample,3d_det_output,3d_tracking_input,3d_tracking_output,final_3d_bboxes Data;
+    class manual_3dbox_fix Manual
 ```
 
-入力データとしては以下の2パターンを想定
-
-- 単一フレームのセンサデータ
-- 複数フレームのセンサデータ（時系列を考慮）
-
-### 単一フレームのセンサデータを入力するパターン
+### パイプライン3. 2D Det / Instance-Tracking / Depth＆Box Fit
 
 ```mermaid
 flowchart TD
-    input_images((Surround<br>camera images))
-    SelectCam[/"Select camera<br/>（人が選択）"\]
-    input_image((Selected<br>camera image))
-    lidar((Lidar pointcloud<br>（あれば）))
-    input_images --> SelectCam
-    SelectCam --> input_image
-    %% Zero-shot 2D instance segmentation
-    subgraph instance_seg["A. Zero-shot 2D instance segmentation"]
-        ZeroShotDet2d[Zero-shot 2d object detection<br/>（Grounding DINO等）]
-        SelectBbox[/"Select bbox<br/>（人がクリック）"\]
-        BboxToMask[Bbox to instance mask<br/>（SAM2等）]
-        MaskMerge[Mask instance merge<br/>（別カメラ同一インスタンス結合）]
-        instance_mask((Instance<br>mask))
-        ImageCrop[Image crop]
-        cropped_image((Cropped<br>image))
-        ZeroShotDet2d --> SelectBbox
-        SelectBbox --> BboxToMask
-        BboxToMask --> MaskMerge
-        MaskMerge --> instance_mask
-        instance_mask --> ImageCrop
-        ImageCrop --> cropped_image
+    input_images((Multi frame<br>Surround camera images))
+    lidars((Multi frame<br>Lidar pointcloud))
+    %% 2d object detection
+    subgraph 2d_det_sub["3D Object Detectionタブ"]
+        loop_frames@{ shape: notch-pent, label: "for every N frames" }
+        images((Surround<br>camera images))
+        loop_cameras@{ shape: notch-pent, label: "for each camera" }
+        image_sample((ImageSample))
+        2d_det[2D Object Detection<br>（OBJECT_DETECTION_2D<br>エージェント）]
+        2d_det_output((Detection2DOutput))
+        loop_boxes@{ shape: notch-pent, label: "for each bbox" }
+        cropped_image_sample((cropped ImageSample))
+        classification[Image Classification<br>IMAGE_CLASSIFICATION_2D<br>エージェント）]
+        loop_boxes_end[end for]
+        loop_cameras_end[end for]
+        loop_frames_end[end for]
+        manual_box_fix@{ shape: trap-t, label: "Manual box fix" }
+        2d_det_result((list of<br>Detection2DOutput))
+        loop_frames --> images
+        images --> loop_cameras
+        loop_cameras --> image_sample
+        image_sample --> 2d_det
+        2d_det --> 2d_det_output
+        2d_det_output --> loop_boxes
+        loop_boxes --> cropped_image_sample
+        cropped_image_sample --> classification
+        classification --> loop_boxes_end
+        loop_boxes_end --> loop_cameras_end
+        loop_cameras_end --> loop_frames_end
+        loop_frames_end --> manual_box_fix
+        manual_box_fix --> 2d_det_result
     end
-    input_image --> ZeroShotDet2d
-    input_image --> BboxToMask
-    input_image --> ImageCrop
-    style instance_seg fill:#efe
+    style 2d_det_sub fill:#efe
+    input_images --> loop_frames
 
-    subgraph zeroshot_cls["B. Zero-shot classification"]
-        ZeroShotCls[Zero-shot classification<br/>（SigLIP2等）]
-        class_label((Class<br>label))
-        cropped_image --> ZeroShotCls
-        ZeroShotCls --> class_label
+    %% instance-tracking
+    subgraph instance_tracking_sub["Instance Trackingタブ"]
+        loop_frames2@{ shape: notch-pent, label: "for every N frames" }
+        loop_cameras2@{ shape: notch-pent, label: "for each camera" }
+        instance_tracking_input((list of ImageSample))
+        instance_tracking[Instance Segmentation Tracking<br>INSTANCE_SEGMENTATION_TRACKING_2D<br>エージェント）]
+        instance_tracking_output((InstanceSegmentation2DSequence))
+        loop_cameras_end2[end for]
+        loop_frames_end2[end for]
+        manual_point_prompts@{ shape: trap-t, label: "Manual point prompts" }
+        mask_frame_merge[Tracking ID Matching<br/>（同カメラ同一インスタンス結合）]
+        mask_cam_merge[Camera Instance Merge<br/>（別カメラ同一インスタンス結合）]
+        multi_frame_instance_masks((Multi frame<br>instance masks))
+        loop_frames2 --> loop_cameras2
+        loop_cameras2 --> instance_tracking_input
+        instance_tracking_input --> instance_tracking
+        2d_det_result -->|prompt| instance_tracking
+        instance_tracking --> instance_tracking_output
+        instance_tracking_output --> loop_cameras_end2
+        loop_cameras_end2 --> loop_frames_end2
+        loop_frames_end2 --> manual_point_prompts
+        manual_point_prompts --> mask_frame_merge
+        mask_frame_merge --> mask_cam_merge
+        mask_cam_merge --> multi_frame_instance_masks
     end
-    style zeroshot_cls fill:#efe
+    style instance_tracking_sub fill:#efe
+    input_images --> loop_frames2
 
-    subgraph 3d_bbox_gen["C. 3D bounding box generation"]
-        LidarToMask[Project LiDAR to mask<br/>（点群をマスクに投影）]
-        GroundRemoval["Ground removal"]
-        NumPoints{Num points<br>> threshold}
-        PointClustering["Point clustering"]
-        OrientedBoxFitting["Oriented box fitting"]
+    %% Depth & Box Fit
+    subgraph depth_box_fit_sub["Depth ＆ Box Fitタブ"]
+        loop_cameras3@{ shape: notch-pent, label: "for each camera" }
+        use_pose_conditioned{Use<br>Pose Cond.？}
+        depth_est_pose_cond["Depth Estimation<br>（Pose Conditioned）"]
+        loop_frames3@{ shape: notch-pent, label: "for each frame" }
+        depth_est["Depth Estimation<br>（単眼）"]
+        loop_frames_end3[end for]
+        loop_cameras_end3[end for]
+        multi_depth_images((Multi frame<br>depth images))
+        loop_frames4@{ shape: notch-pent, label: "for each frame" }
+        pseudo_lidar["Pseudo LiDAR"]
+        ground_sky_removal["Ground＆sky removal"]
+        pseudo_pointcloud((pseudo pointcloud))
+        loop_cameras3 --> use_pose_conditioned
+        use_pose_conditioned --> |yes| depth_est_pose_cond
+        use_pose_conditioned --> |no| loop_frames3
+        loop_frames3 --> depth_est
+        depth_est --> loop_frames_end3
+        loop_frames_end3 --> loop_cameras_end3
+        depth_est_pose_cond --> loop_cameras_end3
+        loop_cameras_end3 --> multi_depth_images
+        multi_depth_images --> loop_frames4
+        loop_frames4 --> pseudo_lidar
+        pseudo_lidar --> ground_sky_removal
+        ground_sky_removal --> pseudo_pointcloud
+
+        loop_frames5@{ shape: notch-pent, label: "for each frame" }
+        ground_removal["Ground removal"]
+        pointcloud((LiDAR pointcloud))
+        loop_frames5 --> ground_removal
+        ground_removal --> pointcloud
+
+        loop_frames6@{ shape: notch-pent, label: "for each frame" }
+        instance_masks((Instance masks))
+        loop_mask@{ shape: notch-pent, label: "for each mask" }
+        pseudo_to_mask[Project pseudo pointcloud<br>to mask]
+        lidar_to_mask[Project LiDAR to mask<br/>（点群をマスクに投影）]
+        point_dist_thresholding["LiDAR point<br>distance thresholding<br>（pseudoと比較）"]
+        point_clustering["LiDAR point clustering"]
+        num_points{Num LiDAR points<br>> threshold}
+        merge_pointcloud["Merge LiDAR-pseudo<br>pointclouds"]
+        box_fitting["Box fitting"]
+        loop_frames6 --> instance_masks
+        instance_masks --> loop_mask
+        pseudo_pointcloud --> loop_mask
+        pointcloud --> loop_mask
+        loop_mask --> pseudo_to_mask
+        pseudo_to_mask --> lidar_to_mask
+        lidar_to_mask --> point_dist_thresholding
+        point_dist_thresholding --> point_clustering
+        point_clustering --> num_points
+        num_points -->|yes| merge_pointcloud
+        merge_pointcloud --> box_fitting
+
+        use_pseudo_only["Use pseudo<br>pointcloud only"]
+        num_points -->|no| use_pseudo_only
+        use_pseudo_only --> box_fitting
+
+        loop_frames_end4[end for]
         3d_bbox_prop((3D bounding<br>box proposal))
-        LidarToMask --> GroundRemoval
-        GroundRemoval --> NumPoints
-        NumPoints -->|yes| PointClustering
-        PointClustering --> OrientedBoxFitting
-        OrientedBoxFitting --> 3d_bbox_prop
-
-        DepthEst["Metric depth estimation<br>（Depth Anything 3等）"]
-        PseudoLidar["Pseudo LiDAR"]
-        BoxFitting["Box fitting"]
-        NumPoints -->|no| DepthEst
-        DepthEst --> PseudoLidar
-        PseudoLidar --> BoxFitting
-        BoxFitting --> 3d_bbox_prop
+        manual_3dbox_fix@{ shape: trap-t, label: "Manual 3d bbox fix" }
+        box_fitting --> loop_frames_end4
+        loop_frames_end4 --> 3d_bbox_prop
+        3d_bbox_prop --> manual_3dbox_fix
     end
-    instance_mask --> LidarToMask
-    lidar --> LidarToMask
-    cropped_image --> DepthEst
-    style 3d_bbox_gen fill:#efe
+    input_images --> loop_cameras3
+    lidars --> loop_frames5
+    multi_frame_instance_masks --> loop_frames6
 
-    classDef Model fill:#ff4500,color:#fff,stroke:#333;
-    classDef Hardcode fill:#6495ed,color:#fff,stroke:#333;
+    final_3d_bboxes((Final 3D Bboxes))
+    manual_3dbox_fix --> final_3d_bboxes
+
+    style depth_box_fit_sub fill:#efe
+
+    classDef Agent fill:#f58220,color:#fff,stroke:#333;
+    classDef Process fill:#6495ed,color:#fff,stroke:#333;
+    classDef Manual fill:#b33,color:#fff,stroke:#333;
     classDef Data fill:#292,color:#fff,stroke:#333;
 
-    class ZeroShotDet2d,BboxToMask,ZeroShotCls,DepthEst Model;
-    class MaskMerge,ImageCrop,LidarToMask,GroundRemoval,PointClustering,OrientedBoxFitting,PseudoLidar,BoxFitting Hardcode;
-    class input_images,input_image,lidar,instance_mask,cropped_image,class_label,3d_bbox_prop Data;
+    class 2d_det,classification,instance_tracking,depth_est_pose_cond,depth_est Agent;
+    class input_images,lidars,images,image_sample,2d_det_output,cropped_image_sample,2d_det_result,instance_tracking_input,instance_tracking_output,multi_frame_instance_masks,instance_masks,multi_depth_images,pseudo_pointcloud,pointcloud,3d_bbox_prop,final_3d_bboxes Data;
+    class mask_frame_merge,mask_cam_merge,pseudo_lidar,ground_sky_removal,pseudo_to_mask,ground_removal,lidar_to_mask,point_clustering,point_dist_thresholding,merge_pointcloud,use_pseudo_only,box_fitting Process
+    class manual_box_fix,manual_point_prompts,manual_3dbox_fix Manual
 ```
 
-### 複数フレームのセンサデータを入力するパターン
+## 入力データの形式前提
 
-単一フレームのパイプラインをベースとした軽量アーキテクチャ（Per instance mode）と、SAM3/VGGT/VLMを活用した重量高性能アーキテクチャ（All instance mode）の2種類を準備
+### 各パイプラインのエージェントごとの入出力dataclass
 
-#### 軽量アーキテクチャ（Per instance mode）
+各パイプラインの全てのAIモデルはjidohubのエージェントを使用する。jidohubのエージェントでは入出力のデータ形式がdataclassで固定されているため、そのデータ形式や座標系をここに記載する
 
-```mermaid
-flowchart TD
-    input_images((Multi frame<br>surround camera images))
-    SelectCam[/"Select camera<br/>（人が選択）"\]
-    input_image((Multi frame<br>selected camera images))
-    lidar((Lidar pointcloud<br>（あれば）))
-    input_images --> SelectCam
-    SelectCam --> input_image
-    %% Zero-shot 2D instance segmentation
-    subgraph instance_seg["A. Zero-shot 2D instance segmentation"]
-        ZeroShotDet2d[Zero-shot 2d object detection<br/>（Grounding DINO等）]
-        SelectBbox[/"Select bbox<br/>（人がクリック）"\]
-        BboxToMask[Bbox to instance mask tracking<br/>（SAM2 tracking等）]
-        MaskMerge[Mask instance merge<br/>（別カメラ同一インスタンス結合）]
-        instance_mask((Multi frame<br>instance masks))
-        ImageCrop[Image crop]
-        cropped_image((Multi frame<br>cropped images))
-        ZeroShotDet2d --> SelectBbox
-        SelectBbox --> BboxToMask
-        BboxToMask --> MaskMerge
-        MaskMerge --> instance_mask
-        instance_mask --> ImageCrop
-        ImageCrop --> cropped_image
-    end
-    input_image -->|同カメラ複数フレーム一括処理| ZeroShotDet2d
-    input_image --> BboxToMask
-    input_image --> ImageCrop
-    style instance_seg fill:#efe
+#### パイプライン1. 3D Det / Tracking
 
-    subgraph zeroshot_cls["B. Zero-shot classification"]
-        ZeroShotCls[Zero-shot classification<br/>（SigLIP2等）]
-        class_label((Class<br>label))
-        cropped_image --> ZeroShotCls
-        ZeroShotCls --> class_label
-    end
-    style zeroshot_cls fill:#efe
+|エージェントのTask名|概要|入力dataclass|出力dataclass|
+|---|---|---|---|
+|`OBJECT_DETECTION_3D`|3D物体検出|`jidohub.core.schemas.Sample`|`jidohub.core.schemas.Detection3DOutput`|
+|`OBJECT_TRACKING_3D`|3Dトラッキング|`jidohub.core.schemas.Tracking3DInput`|`jidohub.core.schemas.Detection3DSequence`|
 
-    subgraph 3d_bbox_gen["C. 3D bounding box generation"]
-        LidarToMask[Project LiDAR to mask<br/>（点群をマスクに投影）]
-        GroundRemoval["Ground removal"]
-        NumPoints{Num points<br>> threshold}
-        PointClustering["Point clustering"]
-        OrientedBoxFitting["Oriented box fitting"]
-        3d_bbox_prop((3D bounding<br>box proposal))
-        LidarToMask --> GroundRemoval
-        GroundRemoval --> NumPoints
-        NumPoints -->|yes| PointClustering
-        PointClustering --> OrientedBoxFitting
-        OrientedBoxFitting --> 3d_bbox_prop
+#### パイプライン3. 2D Det / Instance-Tracking / Depth＆Box Fit
 
-        DepthEst["Video depth estimation<br>（Video Depth Anything等）"]
-        PseudoLidar["Pseudo LiDAR"]
-        BoxFitting["Box fitting"]
-        NumPoints -->|no| DepthEst
-        DepthEst --> PseudoLidar
-        PseudoLidar --> BoxFitting
-        BoxFitting --> 3d_bbox_prop
-    end
-    instance_mask --> LidarToMask
-    lidar --> LidarToMask
-    cropped_image --> DepthEst
-    style 3d_bbox_gen fill:#efe
+|エージェントのTask名|概要|入力dataclass|出力dataclass|
+|---|---|---|---|
+|`OBJECT_DETECTION_2D`|2D物体検出|`jidohub.core.schemas.ImageSample`|`jidohub.core.schemas.Detection2DOutput`|
+|`IMAGE_CLASSIFICATION_2D`|画像分類|`jidohub.core.schemas.ImageSample`|`jidohub.core.schemas.Classification2DOutput`|
+|`INSTANCE_SEGMENTATION_TRACKING_2D`|トラッキング機能付きインスタンスセグメンテーション|`jidohub.core.schemas.ImageSample`|`jidohub.core.schemas.InstanceSegmentation2DSequence`|
+|`DEPTH_ESTIMATION`|単眼深度推定|`jidohub.core.schemas.ImageSample`|`jidohub.core.schemas.DepthOutput`|
+|`MULTI_VIEW_RECONSTRUCTION`|複数視点画像 → 3D 再構成|`jidohub.core.schemas.ImageSample`|`jidohub.core.schemas.ReconstructionOutput`|
 
-    classDef Model fill:#ff4500,color:#fff,stroke:#333;
-    classDef Hardcode fill:#6495ed,color:#fff,stroke:#333;
-    classDef Data fill:#292,color:#fff,stroke:#333;
+### 各dataclassの詳細
 
-    class ZeroShotDet2d,BboxToMask,ZeroShotCls,DepthEst Model;
-    class MaskMerge,ImageCrop,LidarToMask,GroundRemoval,PointClustering,OrientedBoxFitting,PseudoLidar,BoxFitting Hardcode;
-    class input_images,input_image,lidar,instance_mask,cropped_image,class_label,3d_bbox_prop Data;
+#### `jidohub.core.schemas.Sample`
+
+スキーマ定義
+
+```python
+@dataclass
+class Sample:
+    """センサ入力の標準コンテナ。データセット非依存。
+
+    すべての Agent の入力型。1 タイムスタンプ分のセンサ観測と自車状態を保持する。
+    時系列を必要とするモデルのために、過去フレームを ``history`` に持てる。
+
+    Attributes:
+        timestamp: 取得時刻。**UNIX epoch のマイクロ秒 ``int``**（nuScenes 準拠）。
+            秒や float にしないこと。
+        ego_to_global: shape ``(4, 4)``、``np.float64``。
+            ego 座標系 → global（マップ）座標系の同次変換。逆向きではない。
+        cameras: チャンネル名 → :class:`CameraFrame`。キーは ``CameraFrame.channel`` と一致させる。
+        lidar: 主 LiDAR のスイープ。存在しない構成では ``None``。
+        radars: チャンネル名 → :class:`RadarSweep`。
+        ego_state: 自車の運動状態。取得できない場合は ``None``。
+        command: 高レベル走行指令。プランナ系モデルが要求する。
+        history: 過去フレームのリスト。**時刻の昇順**（末尾が直近の過去）で並べる。
+            ``history`` の各要素はさらに ``history`` を持たない（1 段のみ）。
+        sample_id: データセット内での一意識別子（nuScenes の sample_token 等）。
+        scene_id: 所属シーンの識別子。
+        metadata: データセット固有の付加情報。**標準スキーマで表現できるものを
+            ここに入れない**（メタデータへの逃避は互換性を壊す）。
+    """
+
+    timestamp: int
+    ego_to_global: np.ndarray
+    cameras: dict[str, CameraFrame] = field(default_factory=dict)
+    lidar: LidarSweep | None = None
+    radars: dict[str, RadarSweep] = field(default_factory=dict)
+    ego_state: EgoState | None = None
+    command: DrivingCommand | None = None
+    history: list["Sample"] = field(default_factory=list)
+    sample_id: str | None = None
+    scene_id: str | None = None
+    metadata: dict = field(default_factory=dict)
 ```
+
+- `timestamp`、`ego_to_global`が必須フィールドのため、DBから適切に取得・計算して渡す必要がある
+- パイプラインごとに、以下のデータを格納する必要がある
+    - パイプライン1の`OBJECT_DETECTION_3D`：カメラのみのモデル（BEVFormer等）、LiDARのみのモデル（CenterPoint等）、両方利用するモデル（BEVFusion等）の3パターンがあるので、それぞれ以下のデータを格納して渡す
+        - カメラのみのモデル：`cameras`フィールドに全カメラ画像をdict形式で格納
+        - LiDARのみのモデル：`lidar`フィールドにLiDAR点群を格納（キーフレームのLIDAR_TOP座標系。後述のように非キーフレームも含めた複数sweepを結合して渡す）
+        - 両方利用するモデル：`cameras`フィールドに全カメラ画像をdict形式で格納、`lidar`フィールドにLiDAR点群を複数sweep結合して格納
+
+#### `jidohub.core.schemas.ImageSample`
+
+
+
+### 座標系
+
+#### LiDAR点群
+
+- LiDAR点群はバックエンド側で`sample_data`テーブルの`filename`フィールドに記載されたパスに従い、`.pcd.bin`形式のファイルから読み込まれる
+- アノテーションの基本単位はキーフレームとなるが、LiDAR点群はキーフレーム1sweepだけを利用するのではなく、前のキーフレーム以降の非キーフレームも含めてEgo-poseで補正して結合して利用する（デフォルトのnuScenesデータセットの場合10sweep分が結合される）
+- LiDAR点群は、キーフレームのLIDAR_TOPの座標系でエージェントに渡される（jidohub-coreの`Sample`型の`lidar`フィールドがLiDAR自身の座標系で保持することを規約としているため。また現状の`/api/v1/datasets/{dataset_id}/sensor-data/{token}/pointcloud`エンドポイントもこの座標系で点群を返しており、座標系が統一されていて扱いやすい）
+
+
 
 #### 重量高性能アーキテクチャ（All instance mode）
 

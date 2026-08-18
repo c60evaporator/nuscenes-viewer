@@ -367,7 +367,7 @@ docker compose exec api python scripts/import_nuscenes_map.py --map-set-name nus
 docker compose exec api python scripts/import_nuscenes.py \
   --dataset-name nuscenes-mini \
   --dataset-version v1.0-mini \
-  --map-set-name nuscenes-map-v1.3--dataset-version v1.0-mini
+  --map-set-name nuscenes-map-v1.3
 ```
 
 #### Mapアノテーション単独のインポート

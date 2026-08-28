@@ -100,13 +100,16 @@ class MapSetRepository:
         self,
         *,
         name: str,
+        dataroot: str,
         source: str = "nuscenes",
         version: str | None = None,
         description: str | None = None,
     ) -> MapSet:
+        """dataroot は DATA_ROOT からの相対パス（必須。呼び出し側が必ず決める）."""
         map_set = MapSet(
             id=str(uuid.uuid4()),
             name=name,
+            dataroot=dataroot,
             source=source,
             version=version,
             description=description,
@@ -220,12 +223,13 @@ class DatasetRepository:
         self,
         *,
         name: str,
+        dataroot: str,
         map_set_id: str | None = None,
         dataset_type: str = "nuscenes",
         version: str | None = None,
-        dataroot: str | None = None,
         description: str | None = None,
     ) -> Dataset:
+        """dataroot は DATA_ROOT からの相対パス（必須。呼び出し側が必ず決める）."""
         dataset = Dataset(
             id=str(uuid.uuid4()),
             name=name,

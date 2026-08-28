@@ -24,7 +24,9 @@ class MapMeta(Base):
     location:   Mapped[str]   = mapped_column(String, nullable=False)  # 'boston-seaport' etc.
     version:    Mapped[str]   = mapped_column(String, nullable=False)  # '1.3' etc.
     canvas_edge: Mapped[list] = mapped_column(JSON, nullable=False)    # [width_m, height_m]
-    # basemap image path (optional, for visualization reference)
+    # basemap 画像のパス（GET /maps/{location}/basemap の配信元。未解決なら NULL）。
+    # map_set.dataroot からの相対パス（例: 'maps/36092f0b03a857c6a3403e25b4b7aab3.png'）。
+    # DATA_ROOT からの相対ではないので、配信時は必ず map_set.dataroot と組で解決する
     basemap_path: Mapped[str | None] = mapped_column(String, nullable=True)
 
 # ── Common Geometry Entities (Polygons and Lines) ────────────────────────────────────

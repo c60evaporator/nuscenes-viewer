@@ -11,7 +11,6 @@ uuid5(map_set_id, 元token) で名前空間化し、元 token は source_token �
 """
 import json
 import logging
-import os
 import time
 import io
 
@@ -30,6 +29,7 @@ from app.json_conversion.schemas_mapexpansion import (
 )
 from app.json_conversion.tokens import TokenMapper, make_token_mapper, map_token_list
 from app.lib.basemap import resolve_basemap_path
+from app.lib.paths import resolve_data_path
 from app.models.map import (
     MapMeta,
     MapPolygon,
@@ -147,11 +147,12 @@ async def _import_map_meta(
     map_set_id: str,
     mapper: TokenMapper,
     db: AsyncSession,
-    data_root: str,
+    map_set_root: str,
 ) -> None:
     # map_meta は JSON に token を持たないため、location から生成する（source_token なし）
     # basemap_path は GET /maps/{location}/basemap の配信元。map expansion JSON には
-    # 含まれないため、データルートを探索して解決する（見つからなければ NULL のまま）
+    # 含まれないため、map_set のルートを探索して解決する（見つからなければ NULL のまま）。
+    # 保存する値は map_set.dataroot からの相対パス（DATA_ROOT 相対ではない）
     row = {
         "token": mapper(f"map-meta:{location}"),
         "map_set_id": map_set_id,
@@ -159,7 +160,7 @@ async def _import_map_meta(
         "location": location,
         "version": data.version,
         "canvas_edge": list(data.canvas_edge),
-        "basemap_path": resolve_basemap_path(data_root, location),
+        "basemap_path": resolve_basemap_path(map_set_root, location),
     }
     n = await _upsert_ignore(db, MapMeta, [row])
     logger.info("[%s] map_meta: %d inserted", location, n)
@@ -651,7 +652,7 @@ async def _import_traffic_lights(
 async def import_map(
     location: str,
     map_set_id: str,
-    data_root: str = settings.NUSCENES_DATAROOT,
+    map_set_root: str,
 ) -> None:
     """指定ロケーションの Map expansion JSON を DB に一括投入する（冪等）。
 
@@ -661,8 +662,10 @@ async def import_map(
         マップロケーション名。例: "boston-seaport", "singapore-onenorth"
     map_set_id:
         投入先マップセットの ID。token の名前空間にも使う。
-    data_root:
-        NuScenes データルートディレクトリ。
+    map_set_root:
+        map_sets.dataroot と同じ **DATA_ROOT からの相対パス**（例: 'nuscenes', 'maps1'）。
+        データセットルート相当の粒度で渡す（'nuscenes/maps' ではない）。
+        配下に maps/expansion/{location}.json がある前提。
     """
     t0 = time.perf_counter()
     mapper = make_token_mapper(map_set_id)
@@ -670,11 +673,10 @@ async def import_map(
     logger.info("[%s] Loading map: %s", location, relative_path)
 
     if settings.DEPLOY_ENV == "local": # ローカル環境ではファイルシステムから直接読み込む（開発用）。本番環境ではストレージから読み込む。
-        path = os.path.join(data_root, "maps", "expansion", f"{location}.json")
-        with open(path) as f:
+        with open(resolve_data_path(map_set_root, relative_path)) as f:
             raw = json.load(f)
     else: # 本番環境ではストレージから読み込む（S3 など）。ストレージアクセスは遅い可能性があるため、全データを一度に読み込んでから JSON パースする。
-        data = read_file(relative_path)
+        data = read_file(map_set_root, relative_path)
         raw = json.load(io.BytesIO(data))
 
     logger.info("[%s] JSON loaded (%.1fs), validating schema...", location, time.perf_counter() - t0)
@@ -694,7 +696,7 @@ async def import_map(
 
     async with AsyncSessionLocal() as db:
         try:
-            await _import_map_meta(data, location, map_set_id, mapper, db, data_root)
+            await _import_map_meta(data, location, map_set_id, mapper, db, map_set_root)
 
             # map_polygons / map_lines はFK依存なし → 順次挿入（geomキャッシュ取得）
             geom_cache = await _import_map_polygons(data, location, map_set_id, mapper, node_map, db)
@@ -729,9 +731,12 @@ async def import_map(
 
 async def import_all_maps(
     map_set_id: str,
-    data_root: str = settings.NUSCENES_DATAROOT,
+    map_set_root: str,
 ) -> None:
-    """全4ロケーションを指定 map_set に順次インポートする。"""
+    """全4ロケーションを指定 map_set に順次インポートする。
+
+    map_set_root は DATA_ROOT からの相対パス（データセットルート相当の粒度）。
+    """
     t_all = time.perf_counter()
     locations = [
         "boston-seaport",
@@ -741,5 +746,5 @@ async def import_all_maps(
     ]
     logger.info("=== Map expansion import start (%d locations, map_set=%s) ===", len(locations), map_set_id)
     for loc in locations:
-        await import_map(loc, map_set_id, data_root)
+        await import_map(loc, map_set_id, map_set_root)
     logger.info("=== Map expansion import complete. (total=%.1fs) ===", time.perf_counter() - t_all)

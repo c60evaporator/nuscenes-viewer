@@ -30,8 +30,11 @@ services:
       - frontend-network
       - backend-network
     volumes:
-      - ${NUSCENES_DATAROOT}:/data/nuscenes:ro  # Data mount for NuScenes dataset (read-only)
+      # ホスト側の実体は HOST_DATA_ROOT で切り替える。コンテナ内は常に /data。
+      # 個々のデータセットは /data からの相対パス（datasets.dataroot）で解決する
+      - ${HOST_DATA_ROOT:-./data}:/data:ro
     environment:
+      - DATA_ROOT=/data
       - POSTGRES_HOST=db
       - POSTGRES_PORT=5432
       - POSTGRES_DB=${POSTGRES_DB}
@@ -49,7 +52,11 @@ services:
     command: alembic upgrade head
     networks:
       - backend-network
+    volumes:
+      # マイグレーション自体はデータを読まないが、api と指定を揃えておく
+      - ${HOST_DATA_ROOT:-./data}:/data:ro
     environment:
+      - DATA_ROOT=/data
       - POSTGRES_HOST=db
       - POSTGRES_PORT=5432
       - POSTGRES_DB=${POSTGRES_DB}

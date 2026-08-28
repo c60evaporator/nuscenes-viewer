@@ -1,12 +1,17 @@
-"""basemap 画像（マップの下敷き PNG）のパス解決とパス検証.
+"""basemap 画像（マップの下敷き PNG）のパス解決.
 
 basemap の配信元は `map_meta.basemap_path`（DB）であり、ここはその値を
-**投入時に決める**ためのユーティリティと、**配信時に検証する**ためのガードを持つ。
+**投入時に決める**ためのユーティリティを持つ。
+
+basemap_path は **map_set.dataroot からの相対パス**として保存する
+（DATA_ROOT からの相対ではない）。map_set は複数 dataset から共有されるため、
+dataset.dataroot を基点にすると共有した瞬間に片方が 404 になる。
+
+配信時のパス検証は app/lib/paths.py に集約した（旧 assert_within_dataroot）。
 """
 import logging
-from pathlib import Path
 
-from app.core.config import settings
+from app.lib.storage import file_exists
 
 logger = logging.getLogger(__name__)
 
@@ -21,8 +26,11 @@ NUSCENES_SEMANTIC_PRIOR_BASEMAPS: dict[str, str] = {
 }
 
 
-def resolve_basemap_path(data_root: str, location: str) -> str | None:
+def resolve_basemap_path(map_set_root: str, location: str) -> str | None:
     """location に対応する basemap 画像の相対パスを返す（見つからなければ None）.
+
+    map_set_root: map_sets.dataroot（DATA_ROOT からの相対パス。例: 'nuscenes', 'maps1'）
+    戻り値は map_set_root からの相対パスで、そのまま map_meta.basemap_path になる。
 
     探索順:
       1. maps/{location}.png            … CARLA など独自マップの慣例
@@ -30,6 +38,8 @@ def resolve_basemap_path(data_root: str, location: str) -> str | None:
       3. maps/basemap/{location}.png    … map expansion 同梱のカラー basemap
 
     実在するファイルのみを返す（DB に配信できないパスを入れないため）。
+    実在確認は storage.file_exists 経由なので、ローカルの実体を持たない
+    aws 環境でも S3 を見て解決できる。
     """
     candidates = [f"maps/{location}.png"]
     known = NUSCENES_SEMANTIC_PRIOR_BASEMAPS.get(location)
@@ -37,35 +47,12 @@ def resolve_basemap_path(data_root: str, location: str) -> str | None:
         candidates.append(known)
     candidates.append(f"maps/basemap/{location}.png")
 
-    root = Path(data_root)
     for rel in candidates:
-        if (root / rel).is_file():
+        if file_exists(map_set_root, rel):
             return rel
 
     logger.warning(
-        "[%s] basemap 画像が見つかりません（探索: %s）。basemap_path は NULL にします。",
-        location, ", ".join(candidates),
+        "[%s] basemap 画像が見つかりません（map_set_root=%s, 探索: %s）。basemap_path は NULL にします。",
+        location, map_set_root, ", ".join(candidates),
     )
     return None
-
-
-class UnsafeBasemapPath(ValueError):
-    """DB 由来の basemap_path がデータルート外を指していた場合に送出する."""
-
-
-def assert_within_dataroot(relative_path: str) -> str:
-    """相対パスがデータルート配下に収まることを検証して返す.
-
-    basemap_path は DB 由来（インポート時に書き込まれる）だが、配信時にも
-    「絶対パス」「`..` による脱出」を弾いてデータルート外へ出られないようにする。
-    aws 環境では S3 キーの前置き（data/）が壊れないことの検証を兼ねる。
-    """
-    if not relative_path or Path(relative_path).is_absolute() or "\\" in relative_path:
-        raise UnsafeBasemapPath(f"Invalid basemap path: {relative_path!r}")
-
-    root = Path(settings.NUSCENES_DATAROOT).resolve()
-    # ファイルが未配置でも判定できるよう、実体ではなくパス文字列を正規化して比較する
-    resolved = Path(root / relative_path).resolve()
-    if not resolved.is_relative_to(root):
-        raise UnsafeBasemapPath(f"Invalid basemap path: {relative_path!r}")
-    return relative_path

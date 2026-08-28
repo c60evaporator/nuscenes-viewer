@@ -8,7 +8,7 @@ function ds(over: Partial<Dataset>): Dataset {
     name:         'nuscenes-mini',
     dataset_type: 'nuscenes',
     version:      'v1.0-mini',
-    dataroot:     null,
+    dataroot:     'nuscenes',
     description:  null,
     created_at:   '2026-01-01T00:00:00Z',
     map_set_id:   'ms-1',

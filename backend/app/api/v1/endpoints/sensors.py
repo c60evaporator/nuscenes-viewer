@@ -161,10 +161,10 @@ async def get_sensor_data_image(
         raise HTTPException(status_code=400, detail=f"Not an image: {sd.fileformat}")
 
     if settings.DEPLOY_ENV == "aws":
-        return JSONResponse({"url": get_cloudfront_url(sd.filename)})
+        return JSONResponse({"url": get_cloudfront_url(dataset.dataroot, sd.filename)})
 
     try:
-        data = read_file(sd.filename)
+        data = read_file(dataset.dataroot, sd.filename)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Image file not found")
 
@@ -195,7 +195,7 @@ async def get_sensor_data_pointcloud(
     # ── LiDAR（.pcd.bin）──────────────────────────────────────────
     if sd.filename.endswith(".pcd.bin"):
         try:
-            data = read_file(sd.filename)
+            data = read_file(dataset.dataroot, sd.filename)
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Pointcloud file not found")
         pts = np.frombuffer(data, dtype=np.float32).reshape(-1, 5)
@@ -205,7 +205,7 @@ async def get_sensor_data_pointcloud(
     # ── RADAR（.pcd）──────────────────────────────────────────────
     if sd.filename.endswith(".pcd") and sd.fileformat.lower() == "pcd":
         try:
-            data = read_file(sd.filename)
+            data = read_file(dataset.dataroot, sd.filename)
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Pointcloud file not found")
         points = _parse_pcd_bytes(data)  # ← bytes版に変更

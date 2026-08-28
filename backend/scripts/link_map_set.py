@@ -61,7 +61,10 @@ async def main() -> None:
                 return
             await detach_map_set(db, dataset)
             await db.commit()
-            logger.info("dataset '%s' の map_set 紐付けを解除しました。", dataset.name)
+            logger.info(
+                "dataset '%s' (dataroot=%s) の map_set 紐付けを解除しました。",
+                dataset.name, dataset.dataroot,
+            )
             return
 
         map_set = await MapSetRepository(db).get_by_name(args.map_set_name)
@@ -88,8 +91,9 @@ async def main() -> None:
                 map_set.name, ", ".join(coverage.missing),
             )
         logger.info(
-            "dataset '%s' に map_set '%s' を紐付けました（%s）",
-            dataset.name, map_set.name, coverage.summary(),
+            "dataset '%s' (dataroot=%s) に map_set '%s' (dataroot=%s) を紐付けました（%s）",
+            dataset.name, dataset.dataroot, map_set.name, map_set.dataroot,
+            coverage.summary(),
         )
 
 

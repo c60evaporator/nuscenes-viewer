@@ -51,8 +51,9 @@ project-root/
 │       │   ├── map.py                      # Map expansion (MapResponse, GeoJSONFeature)
 │       │   └── common.py                   # Point3D, Quaternion, Dimensions3D など共通型
 │       ├── lib/
-│       │   ├── storage.py                  # ローカル / S3 のファイル読み出し
-│       │   └── basemap.py                  # basemap パス解決（投入時）とデータルート検証（配信時）
+│       │   ├── paths.py                    # DATA_ROOT + dataroot のパス解決／トラバーサル検証
+│       │   ├── storage.py                  # ローカル / S3 のファイル読み出し（dataroot 起点）
+│       │   └── basemap.py                  # basemap パス解決（投入時。map_set.dataroot 起点）
 │       ├── converters/                     # DB → APIスキーマへの変換ロジック
 │       │   ├── annotation.py               # SampleAnnotation → BoundingBox3D
 │       │   ├── scene.py                    # Scene → SceneResponse
@@ -112,7 +113,35 @@ project-root/
 - Pydanticスキーマ・CRUDは必ずmodelsから派生させる
 - **カラム追加・変更は必ずmodels/を先に修正してから伝播させる**
 - モデル変更時はAlembicマイグレーションも同時に生成すること
-- 実際のデータ構造は`./data/nuscenes`フォルダのシンボリックリンク先のデータセットも参照する
+- 実際のデータ構造は `HOST_DATA_ROOT`（コンテナ内 `/data`）配下のデータセットも参照する
+
+### データの置き場所（DATA_ROOT と dataroot）
+- ホスト側の実体は `.env` の **`HOST_DATA_ROOT`** が決め、**コンテナ内は常に `/data`**
+  （`settings.DATA_ROOT`）。`DATA_ROOT` にホスト側のパスが入ることは無い
+- 個々のデータセット / マップセットの位置は **`datasets.dataroot` / `map_sets.dataroot`** が
+  持つ。値は **`DATA_ROOT` からの相対パス**（例: `nuscenes`, `tractor`, `maps1`）で、
+  **絶対パスを入れてはいけない**。相対パスが 3 経路すべての共通の通貨になっている:
+  ```
+  実ファイル:   DATA_ROOT / {dataroot} / {relative}
+  S3 キー:      data/{dataroot}/{relative}
+  CloudFront:   {CLOUDFRONT_DATA_URL}/data/{dataroot}/{relative}
+  ```
+  絶対パスを持つとローカルとクラウドで解決ロジックが分岐する
+- どちらも **NOT NULL・server_default なし**（`dataset_id` と同じ規律）
+- `map_sets.dataroot` は `datasets.dataroot` とは**独立**。map_set は複数 dataset から
+  共有されるため、basemap の位置を `dataset.dataroot` から導くと共有した瞬間に片方が 404 になる。
+  これにより「データセット内蔵マップ（`map_sets.dataroot = 'nuscenes'`）」と
+  「独立マップフォルダ（`= 'maps1'`）」が同一スキーマ・同一コードで両立する
+- `sample_data.filename` は従来どおり **dataset ルートからの相対パス**（nuScenes 準拠）。
+  dataroot を含めない
+- **パス解決は `app/lib/paths.py` に集約**する。`Path(settings.DATA_ROOT) / ...` の
+  直接組み立てをこのファイル以外に書かない。
+  `resolve_data_path(dataroot, relative)` がトラバーサル検証込みで解決する
+- `--dataset-root` / `--map-set-root` は **データセットルート相当の粒度**で渡す
+  （`nuscenes/maps` ではなく `nuscenes`）。独立マップフォルダでも
+  `/data/{map_set_root}/maps/expansion/` という nuScenes の内部構造を保つ規約
+  （この規約により、独立マップフォルダを丸ごと別のデータセットルートに
+  コピーすればデータセット内蔵マップとして機能する）
 
 ### 複数データセット対応（datasets / map_sets）
 - データ系の全テーブルは `dataset_id`（FK → datasets, CASCADE）、マップ系の全テーブルは
@@ -167,9 +196,15 @@ project-root/
 - 投入時に `app/lib/basemap.py` の `resolve_basemap_path()` が
   `maps/{location}.png` → nuScenes 標準 4 ロケーションの対応表 → `maps/basemap/{location}.png`
   の順に**実在するファイル**を探して決める（無ければ NULL）
+- `basemap_path` は **`map_set.dataroot` からの相対パス**（`DATA_ROOT` 相対ではない）。
+  配信時も投入時も必ず `map_set.dataroot` と組で解決する
+- 実在確認は `lib/storage.file_exists()` 経由。ローカルの `Path.is_file()` だけだと、
+  データボリュームを持たない AWS の import タスクで basemap_path が常に NULL になる
 - 配信時は location の正規表現チェック（400）に加え、DB 由来のパスも
-  `assert_within_dataroot()` でデータルート外を弾く
-- 既存 map_set の backfill はマイグレーション `a1c74f9be2d0`（純 SQL・冪等）で行う
+  `app/lib/paths.py` の `resolve_data_path()` でデータルート外を弾く
+- 配信キャッシュのキーは **`(map_set.dataroot, basemap_path)`**。
+  nuScenes 標準の basemap はハッシュ名なので、パスだけをキーにすると
+  別ルートの別ファイルを取り違えて配信してしまう
 
 ## Frontend
 - 描画:      Deck.gl 9.x
@@ -330,18 +365,23 @@ make test     # pytest + vitest
 マップ（map_set）を先に作り、データセットからそれを参照する。
 ```bash
 # 1) Map expansion を map_set として投入（4ロケーション）
+#    --map-set-root は DATA_ROOT からの相対パス。データセット内蔵マップの場合は
+#    データセットルートと同じ値を渡す
 docker compose run --rm api python scripts/import_nuscenes_map.py \
+  --map-set-root nuscenes \
   --map-set-name nuscenes-map-v1.3 --map-set-version 1.3
 
 # 2) NuScenes 本体を dataset として投入（マップは投入せず map_set を参照するだけ）
 docker compose run --rm api python scripts/import_nuscenes.py \
+  --dataset-root nuscenes \
   --dataset-name nuscenes-trainval --dataset-version v1.0-trainval \
   --map-set-name nuscenes-map-v1.3
 
 # 同名が既にある場合は --overwrite で削除→再投入（配下データも消える）
 
-# 3) マップなしでデータセットを投入する（--map-set-name を省略 → map_set_id = NULL）
+# 3) 別のルートフォルダにあるデータセットを投入する（マップなし）
 docker compose run --rm api python scripts/import_nuscenes.py \
+  --dataset-root tractor \
   --dataset-name my-dataset --dataset-version v1.0-mini
 
 # 4) 後からマップを紐付ける／解除する
@@ -353,19 +393,24 @@ docker compose run --rm api python scripts/link_map_set.py --dataset-name my-dat
 
 # マップ投入と同時に紐付けることもできる
 docker compose run --rm api python scripts/import_nuscenes_map.py \
-  --map-set-name nuscenes-map-v1.3 --attach-to-dataset my-dataset
+  --map-set-root maps1 \
+  --map-set-name shared-map-v1.3 --attach-to-dataset my-dataset
 ```
 
-basemap 画像は map_meta.basemap_path から配信する。マップ投入時に自動で解決されるが、
-このカラムが入る前に投入した map_set はマイグレーション `a1c74f9be2d0` が backfill する
-（`make migrate` で適用される）。
+`--dataset-root` / `--map-set-root` は投入前に検証される（実在するディレクトリか、
+`samples/` や `maps/expansion/` があるか、`../` を含まないか）。満たさなければ
+**1 件も投入せずに**エラー終了する。`sweeps/` が無い場合だけは警告のみで続行する。
+
+basemap 画像は map_meta.basemap_path から配信する（map_set.dataroot 起点）。
+マップ投入時に自動で解決される。
 
 ## 実装上の制約
 - SQLAlchemy 2.xの `Session` は `Annotated` + `Depends` でDI
 - 非同期（async/await）を使用する（ドライバ: asyncpg）
 - CORSは開発時 `*` 許可、本番は環境変数で制御
 - テストDBは別コンテナ（postgresのみ、PostGIS不要）ではなく同一イメージを使う
-- NuScenesのデータパスは環境変数 NUSCENES_DATAROOT で渡す
+- データの親ディレクトリはコンテナ内 `/data` 固定（`settings.DATA_ROOT`）。
+  ホスト側のどこをマウントするかは `.env` の `HOST_DATA_ROOT` で切り替える
 - map expansionのレイヤー（drivable_area, lane等）はGeoJSON形式でフロントに渡す
 
 ## 行動原則

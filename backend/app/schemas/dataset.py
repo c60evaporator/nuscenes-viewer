@@ -11,6 +11,8 @@ class MapSetResponse(BaseModel):
     name:        str
     source:      str
     version:     str | None = None
+    # DATA_ROOT からの相対パス（例: 'nuscenes', 'maps1'）
+    dataroot:    str
     description: str | None = None
     created_at:  datetime
 
@@ -22,7 +24,7 @@ class DatasetResponse(BaseModel):
     name:         str
     dataset_type: str
     version:      str | None = None
-    dataroot:     str | None = None
+    dataroot:     str  # DATA_ROOT からの相対パス（例: 'nuscenes', 'tractor'）
     description:  str | None = None
     created_at:   datetime
     # マップ未紐付けの場合はどちらも None

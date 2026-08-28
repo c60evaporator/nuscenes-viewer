@@ -42,6 +42,7 @@ from app.models.annotation import (
 from app.json_conversion.tokens import TokenMapper, make_token_mapper
 from app.models.scene import Log, Sample, Scene
 from app.models.sensor import CalibratedSensor, EgoPose, SampleData, Sensor
+from app.lib.paths import resolve_data_path
 from app.lib.storage import read_file
 
 logger = logging.getLogger(__name__)
@@ -49,24 +50,28 @@ logger = logging.getLogger(__name__)
 
 # ── ヘルパー ──────────────────────────────────────────────────────────────────
 
-def _load(data_root: str, version: str, filename: str) -> list[dict]:
+def _load(dataset_root: str, version: str, filename: str) -> list[dict]:
+    """メタデータ JSON を 1 ファイル読み込む.
+
+    dataset_root は datasets.dataroot と同じ **DATA_ROOT からの相対パス**
+    （例: 'nuscenes'）。相対のまま扱うのは、ローカル（実ファイル）と
+    AWS（S3 キー）の両方が同じ値からそのまま導けるため。
+
+    ローカル環境: DATA_ROOT/dataset_root/version/filename
+    AWS環境:      S3 の data/{dataset_root}/{version}/{filename}
     """
-    ローカル環境: data_root/version/filename から読み込む
-    AWS環境:     S3の version/filename から読み込む
-    """
+    relative = f"{version}/{filename}"
     if settings.DEPLOY_ENV == "local":
-        path = os.path.join(data_root, version, filename)
-        with open(path) as f:
+        with open(resolve_data_path(dataset_root, relative)) as f:
             return json.load(f)
     else:
-        key = f"{version}/{filename}"
-        data = read_file(key)
+        data = read_file(dataset_root, relative)
         return json.load(io.BytesIO(data))
 
 
-def read_log_locations(data_root: str, version: str) -> set[str]:
+def read_log_locations(dataset_root: str, version: str) -> set[str]:
     """log.json に現れる location の集合を返す（インポート前の事前検証用）."""
-    return {r["location"] for r in _load(data_root, version, "log.json") if r.get("location")}
+    return {r["location"] for r in _load(dataset_root, version, "log.json") if r.get("location")}
 
 
 _ASYNCPG_MAX_PARAMS = 32767
@@ -133,19 +138,19 @@ def _row(s, dataset_id: str, mapper: TokenMapper, **token_fields) -> dict:
 
 
 async def import_logs(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> None:
     t0 = time.perf_counter()
-    schemas = [LogS.model_validate(r) for r in _load(data_root, version, "log.json")]
+    schemas = [LogS.model_validate(r) for r in _load(dataset_root, version, "log.json")]
     n = await _upsert_ignore(db, Log, [_row(s, dataset_id, mapper) for s in schemas])
     logger.info("logs: %d inserted (%.1fs)", n, time.perf_counter() - t0)
 
 
 async def import_scenes(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> None:
     t0 = time.perf_counter()
-    schemas = [SceneS.model_validate(r) for r in _load(data_root, version, "scene.json")]
+    schemas = [SceneS.model_validate(r) for r in _load(dataset_root, version, "scene.json")]
     rows = [
         _row(
             s, dataset_id, mapper,
@@ -161,7 +166,7 @@ async def import_scenes(
 
 
 async def import_samples(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> None:
     """Sample は prev/next が自己参照FK。
 
@@ -169,7 +174,7 @@ async def import_samples(
     その後 bulk UPDATE で prev/next を補完する。
     """
     t0 = time.perf_counter()
-    schemas = [SampleS.model_validate(r) for r in _load(data_root, version, "sample.json")]
+    schemas = [SampleS.model_validate(r) for r in _load(dataset_root, version, "sample.json")]
     rows_no_refs = [
         _row(s, dataset_id, mapper, scene_token=mapper(s.scene_token), prev=None, next=None)
         for s in schemas
@@ -186,37 +191,37 @@ async def import_samples(
 
 
 async def import_sensors(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> None:
     t0 = time.perf_counter()
-    schemas = [SensorS.model_validate(r) for r in _load(data_root, version, "sensor.json")]
+    schemas = [SensorS.model_validate(r) for r in _load(dataset_root, version, "sensor.json")]
     n = await _upsert_ignore(db, Sensor, [_row(s, dataset_id, mapper) for s in schemas])
     logger.info("sensors: %d inserted (%.1fs)", n, time.perf_counter() - t0)
 
 
 async def import_calibrated_sensors(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> None:
     t0 = time.perf_counter()
-    schemas = [CalibratedSensorS.model_validate(r) for r in _load(data_root, version, "calibrated_sensor.json")]
+    schemas = [CalibratedSensorS.model_validate(r) for r in _load(dataset_root, version, "calibrated_sensor.json")]
     rows = [_row(s, dataset_id, mapper, sensor_token=mapper(s.sensor_token)) for s in schemas]
     n = await _upsert_ignore(db, CalibratedSensor, rows)
     logger.info("calibrated_sensors: %d inserted (%.1fs)", n, time.perf_counter() - t0)
 
 
 async def import_ego_poses(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> None:
     t0 = time.perf_counter()
     logger.info("ego_poses: loading %s ...", os.path.join("ego_pose.json"))
-    schemas = [EgoPoseS.model_validate(r) for r in _load(data_root, version, "ego_pose.json")]
+    schemas = [EgoPoseS.model_validate(r) for r in _load(dataset_root, version, "ego_pose.json")]
     logger.info("ego_poses: %d records loaded, inserting...", len(schemas))
     n = await _upsert_ignore(db, EgoPose, [_row(s, dataset_id, mapper) for s in schemas])
     logger.info("ego_poses: %d inserted (%.1fs)", n, time.perf_counter() - t0)
 
 
 async def import_sample_data(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> None:
     """SampleData は prev/next が自己参照FK。
     チャンク挿入時の FK 違反を避けるため、まず prev=next=None で全行挿入し、
@@ -224,7 +229,7 @@ async def import_sample_data(
     """
     t0 = time.perf_counter()
     logger.info("sample_data: loading sample_data.json ...")
-    schemas = [SampleDataS.model_validate(r) for r in _load(data_root, version, "sample_data.json")]
+    schemas = [SampleDataS.model_validate(r) for r in _load(dataset_root, version, "sample_data.json")]
     logger.info("sample_data: %d records loaded, inserting...", len(schemas))
     rows_no_refs = [
         _row(
@@ -248,34 +253,34 @@ async def import_sample_data(
 
 
 async def import_categories(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> None:
     t0 = time.perf_counter()
-    schemas = [CategoryS.model_validate(r) for r in _load(data_root, version, "category.json")]
+    schemas = [CategoryS.model_validate(r) for r in _load(dataset_root, version, "category.json")]
     n = await _upsert_ignore(db, Category, [_row(s, dataset_id, mapper) for s in schemas])
     logger.info("categories: %d inserted (%.1fs)", n, time.perf_counter() - t0)
 
 
 async def import_attributes(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> None:
     t0 = time.perf_counter()
-    schemas = [AttributeS.model_validate(r) for r in _load(data_root, version, "attribute.json")]
+    schemas = [AttributeS.model_validate(r) for r in _load(dataset_root, version, "attribute.json")]
     n = await _upsert_ignore(db, Attribute, [_row(s, dataset_id, mapper) for s in schemas])
     logger.info("attributes: %d inserted (%.1fs)", n, time.perf_counter() - t0)
 
 
 async def import_visibilities(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> None:
     t0 = time.perf_counter()
-    schemas = [VisibilityS.model_validate(r) for r in _load(data_root, version, "visibility.json")]
+    schemas = [VisibilityS.model_validate(r) for r in _load(dataset_root, version, "visibility.json")]
     n = await _upsert_ignore(db, Visibility, [_row(s, dataset_id, mapper) for s in schemas])
     logger.info("visibilities: %d inserted (%.1fs)", n, time.perf_counter() - t0)
 
 
 async def import_instances(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> list[InstanceS]:
     """Instance を first/last_annotation_token=None で挿入し、スキーマを返す。
 
@@ -284,7 +289,7 @@ async def import_instances(
     sample_annotation 挿入後に _update_instance_refs() で補完する。
     """
     t0 = time.perf_counter()
-    schemas = [InstanceS.model_validate(r) for r in _load(data_root, version, "instance.json")]
+    schemas = [InstanceS.model_validate(r) for r in _load(dataset_root, version, "instance.json")]
     rows = [
         {
             "token": mapper(s.token),
@@ -303,7 +308,7 @@ async def import_instances(
 
 
 async def import_sample_annotations(
-    data_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
+    dataset_root: str, version: str, dataset_id: str, mapper: TokenMapper, db: AsyncSession
 ) -> None:
     """SampleAnnotation は prev/next が自己参照FK。
     チャンク挿入時の FK 違反を避けるため、まず prev=next=None で全行挿入し、
@@ -311,7 +316,7 @@ async def import_sample_annotations(
     """
     t0 = time.perf_counter()
     logger.info("sample_annotations: loading sample_annotation.json ...")
-    schemas = [SampleAnnotationS.model_validate(r) for r in _load(data_root, version, "sample_annotation.json")]
+    schemas = [SampleAnnotationS.model_validate(r) for r in _load(dataset_root, version, "sample_annotation.json")]
     logger.info("sample_annotations: %d records loaded, inserting...", len(schemas))
 
     ann_rows = [
@@ -368,7 +373,7 @@ async def _update_instance_refs(
 
 async def import_all(
     dataset_id: str,
-    data_root: str = settings.NUSCENES_DATAROOT,
+    dataset_root: str,
     version: str = "v1.0-mini",
 ) -> None:
     """NuScenes JSON データを指定データセットとして DB に一括投入する。
@@ -381,18 +386,18 @@ async def import_all(
     logger.info("=== NuScenes import start (version=%s, dataset=%s) ===", version, dataset_id)
     async with AsyncSessionLocal() as db:
         try:
-            await import_logs(data_root, version, dataset_id, mapper, db)
-            await import_scenes(data_root, version, dataset_id, mapper, db)
-            await import_samples(data_root, version, dataset_id, mapper, db)
-            await import_sensors(data_root, version, dataset_id, mapper, db)
-            await import_calibrated_sensors(data_root, version, dataset_id, mapper, db)
-            await import_ego_poses(data_root, version, dataset_id, mapper, db)
-            await import_sample_data(data_root, version, dataset_id, mapper, db)
-            await import_categories(data_root, version, dataset_id, mapper, db)
-            await import_attributes(data_root, version, dataset_id, mapper, db)
-            await import_visibilities(data_root, version, dataset_id, mapper, db)
-            instance_schemas = await import_instances(data_root, version, dataset_id, mapper, db)
-            await import_sample_annotations(data_root, version, dataset_id, mapper, db)
+            await import_logs(dataset_root, version, dataset_id, mapper, db)
+            await import_scenes(dataset_root, version, dataset_id, mapper, db)
+            await import_samples(dataset_root, version, dataset_id, mapper, db)
+            await import_sensors(dataset_root, version, dataset_id, mapper, db)
+            await import_calibrated_sensors(dataset_root, version, dataset_id, mapper, db)
+            await import_ego_poses(dataset_root, version, dataset_id, mapper, db)
+            await import_sample_data(dataset_root, version, dataset_id, mapper, db)
+            await import_categories(dataset_root, version, dataset_id, mapper, db)
+            await import_attributes(dataset_root, version, dataset_id, mapper, db)
+            await import_visibilities(dataset_root, version, dataset_id, mapper, db)
+            instance_schemas = await import_instances(dataset_root, version, dataset_id, mapper, db)
+            await import_sample_annotations(dataset_root, version, dataset_id, mapper, db)
             await _update_instance_refs(instance_schemas, mapper, db)
             await db.commit()
             logger.info("=== NuScenes import complete (version=%s, total=%.1fs) ===", version, time.perf_counter() - t_total)

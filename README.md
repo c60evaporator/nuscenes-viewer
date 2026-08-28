@@ -61,27 +61,43 @@ git clone https://github.com/c60evaporator/nuscenes-viewer.git
 
 ### 2. Place nuScenes data
 
-Please place the nuScenes dataset or make a symbolic link as follows.
+Set `HOST_DATA_ROOT` in `.env` to the directory that **contains** your datasets.
+It is mounted at `/data` inside the container, and each dataset lives in its own
+subdirectory below it.
 
 If you want to download the nuScenes dataset from scratch, [see here](docs/nuscenes_download.md).
 
 ```
-root/
-├── backend
-:
-└── data
-    ├─ .gitkeep
-    └─ nuscenes <- place the dataset or make a symbolic link here
-        ├─ v1.0-mini
-        ├─ v1.0-trainval (optional)
-        ├─ samples
-        ├─ sweeps
-        └─ maps
-            :
-            └─ expansion <- Map expansion
+$HOST_DATA_ROOT/            <- mounted at /data in the container
+├─ nuscenes/                <- dataset root 1  (--dataset-root nuscenes)
+│   ├─ v1.0-mini
+│   ├─ v1.0-trainval (optional)
+│   ├─ samples
+│   ├─ sweeps
+│   └─ maps
+│       ├─ xxxxxxxx.png     <- basemap images
+│       └─ expansion        <- Map expansion
+├─ tractor/                 <- dataset root 2  (--dataset-root tractor)
+│   └─ (same structure)
+└─ maps1/                   <- optional standalone map folder (--map-set-root maps1)
+    └─ maps
+        ├─ xxxxxxxx.png
+        └─ expansion
 ```
 
-Also you can specify another dataset path by changing `NUSCENES_DATAROOT` variable in `.env`.
+Each dataset root is referenced by a **path relative to `/data`** (e.g. `nuscenes`),
+which is stored in `datasets.dataroot` / `map_sets.dataroot` and passed to the import
+scripts as `--dataset-root` / `--map-set-root`.
+
+A standalone map folder must keep the same nuScenes-style internal layout
+(`maps/` and `maps/expansion/` directly under the root). Because of that rule, you can
+copy a standalone map folder into a dataset root and it works as a bundled map with no
+other changes.
+
+> **Note:** `HOST_DATA_ROOT` may be an absolute path outside the repository (recommended
+> for large datasets). Symbolic links **inside** the mounted directory are not resolved in
+> the container, so point `HOST_DATA_ROOT` at the real location instead of linking to it
+> from `./data`.
 
 ### 3. Configure environment variables
 
@@ -102,9 +118,10 @@ cp .env.example .env
 | `POSTGRES_DB` | Database name | `nusc_viewer` |
 | `PGADMIN_EMAIL` | pgAdmin login email (dev only) | `pgadmin@sample.com` |
 | `PGADMIN_PASSWORD` | pgAdmin login password (dev only) | **Change this** |
-| `NUSCENES_DATAROOT` | Path to the nuScenes dataset on the host | `./data/nuscenes` |
+| `HOST_DATA_ROOT` | Host directory holding all dataset roots (mounted at `/data`) | `./data` |
 
-> **Note:** In production, set `NUSCENES_DATAROOT` to an absolute path.
+> **Note:** In production, set `HOST_DATA_ROOT` to an absolute path.
+> Inside the container the path is always `/data` (`DATA_ROOT`), so only the host side changes.
 > `PGADMIN_*` variables are only used in development (`docker-compose.yml`) and ignored in production.
 
 ### 4. Launch
@@ -150,23 +167,34 @@ If you have a map annotation in the nuScenes map expansion format, import the ma
 
 ```bash
 # Import map annotation (map expansion)
-docker compose exec api python scripts/import_nuscenes_map.py --map-set-name <map-annotation-name>
+docker compose exec api python scripts/import_nuscenes_map.py \
+  --map-set-root <map-root> \
+  --map-set-name <map-annotation-name>
 # Import dataset
 docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-root <dataset-root> \
   --dataset-name <dataset-name> \
   --dataset-version <version-folder-name> \
   --map-set-name <map-annotation-name>
 ```
 
-Note that `--dataset-version` should be the same as the name of the folder containing the metadata JSON files.
+Note that `--dataset-version` should be the same as the name of the folder containing the metadata JSON files,
+and `--dataset-root` / `--map-set-root` are paths **relative to `/data`** (i.e. relative to `HOST_DATA_ROOT`
+on the host). For a dataset with bundled maps, pass the same value to both.
+
+The roots are validated before anything is written: a missing directory, a missing `samples/` or
+`maps/expansion/`, or a path containing `../` fails immediately without importing a single row.
 
 Example for nuScenes mini dataset
 
 ```bash
 # Import Map expansion
-docker compose exec api python scripts/import_nuscenes_map.py --map-set-name nuscenes-map-v1.3
+docker compose exec api python scripts/import_nuscenes_map.py \
+  --map-set-root nuscenes \
+  --map-set-name nuscenes-map-v1.3
 # Import Mini dataset
 docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-root nuscenes \
   --dataset-name nuscenes-mini \
   --dataset-version v1.0-mini \
   --map-set-name nuscenes-map-v1.3
@@ -176,6 +204,7 @@ Also you can import Trainval dataset as follows (Trainval dataset is huge, so it
 
 ```bash
 docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-root nuscenes \
   --dataset-name nuscenes-trainval \
   --dataset-version v1.0-trainval \
   --map-set-name nuscenes-map-v1.3
@@ -190,6 +219,7 @@ Example for nuScenes mini dataset
 ```bash
 # Import Mini dataset
 docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-root nuscenes \
   --dataset-name nuscenes-mini \
   --dataset-version v1.0-mini
 ```
@@ -355,9 +385,12 @@ make dev
 # Migration
 make migrate
 # Import Map expansion
-docker compose exec api python scripts/import_nuscenes_map.py --map-set-name nuscenes-map-v1.3
+docker compose exec api python scripts/import_nuscenes_map.py \
+  --map-set-root nuscenes \
+  --map-set-name nuscenes-map-v1.3
 # Import Mini dataset (Please change the dataset name such as `v1.0-trainval`)
 docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-root nuscenes \
   --dataset-name nuscenes-mini \
   --dataset-version v1.0-mini \
   --map-set-name nuscenes-map-v1.3
@@ -368,7 +401,9 @@ docker compose exec api python scripts/import_nuscenes.py \
 You can import a map annotation only.
 
 ```bash
-docker compose exec api python scripts/import_nuscenes_map.py --map-set-name <map-annotation-name>
+docker compose exec api python scripts/import_nuscenes_map.py \
+  --map-set-root <map-root> \
+  --map-set-name <map-annotation-name>
 ```
 
 #### Link nuScenes metadata with map annotation

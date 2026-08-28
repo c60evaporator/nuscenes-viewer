@@ -18,12 +18,16 @@ root/
 - nuScenes本体のダウンロード（Mini, Trainval）
 - Map expansionのダウンロード
 
-`data/nuscenes`フォルダが存在しなければ、あらかじめ以下のように作成しておいてください。
+以下のコマンドでは `$HOST_DATA_ROOT`（`.env` で指定した、コンテナ内 `/data` にマウントされる
+ホスト側ディレクトリ）を使います。データセットルートが無ければ作成しておいてください。
 
 ```bash
-cd data
-mkdir nuscenes
+mkdir -p ${HOST_DATA_ROOT}/nuscenes
 ```
+
+ここでの `nuscenes` が**データセットルート名**で、インポート時に
+`--dataset-root` / `--map-set-root` に渡す値になります。任意の名前を付けられ、
+複数のルート（`nuscenes/`, `tractor/` など）を並べて置けます。
 
 ### アカウント登録
 
@@ -282,7 +286,7 @@ root/
 以下コマンドで解凍します。
 
 ```bash
-cd data/nuscenes/maps
+cd ${HOST_DATA_ROOT}/nuscenes/maps
 unzip nuScenes-map-expansion-v1.3.zip
 ```
 

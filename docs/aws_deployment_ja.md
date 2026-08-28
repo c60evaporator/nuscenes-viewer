@@ -621,41 +621,56 @@ S3 → Create bucketで以下の2つのバケットを作成
 以下のフォルダをS3にアップロードします（Trainvalを使用する場合`v1.0-mini`は`v1.0-trainval`に変わる）
 
 ```
-project_root
-└── data/nuscenes/
+$HOST_DATA_ROOT/
+└── nuscenes/           ← データセットルート（この名前が S3 キーの dataroot になる）
     ├── samples/        ← ✅ S3にアップロード（カメラ画像・LiDAR）
     ├── sweeps/         ← ❌ アップロード不要（アプリの可視化対象外）
     ├── maps/           ← ✅ S3にアップロード（basemap画像）
     └── v1.0-mini/      ← ✅ S3にアップロード（DBインポート用に一時的にアップロード）
 ```
 
+S3 のキーは **`data/{dataroot}/{相対パス}`** の形で、ローカルの
+`/data/{dataroot}/{相対パス}` と 1 対 1 で対応します（`{dataroot}` は
+`datasets.dataroot` / `map_sets.dataroot` の値 = `--dataset-root` / `--map-set-root` に
+渡す値）。複数のデータセットを同じバケットに置いても、`samples/` のような
+共通の名前が衝突しません。
+
+> **注意:** dataroot が入る前のレイアウト（`data/samples/...`）とは**非互換**です。
+> 旧レイアウトへのフォールバックは実装していないので、既存のオブジェクトがある場合は
+> 新レイアウトで再アップロードしてください。
+
 まず`aws login`してから上の`project_root`フォルダにcdしたのち、アップロード対象のサイズを確認します
 
 ```bash
-du -sh ./data/nuscenes/samples
-du -sh ./data/nuscenes/maps
-du -sh ./data/nuscenes/v1.0-mini
+du -sh ${HOST_DATA_ROOT}/nuscenes/samples
+du -sh ${HOST_DATA_ROOT}/nuscenes/maps
+du -sh ${HOST_DATA_ROOT}/nuscenes/v1.0-mini
 ```
 
 S3バケットへアップロードします（後述しますが`samples`はS3/CloudFrontでのキャッシュが重要なので、キャッシュ期間を2592000秒=1ヶ月に長くしています）
 
 ```bash
-aws s3 sync ./data/nuscenes/samples s3://{プロジェクト名}-data/data/samples \
+# キーの data/ の直後に dataroot（ここでは nuscenes）が 1 階層入る点に注意
+aws s3 sync ${HOST_DATA_ROOT}/nuscenes/samples s3://{プロジェクト名}-data/data/nuscenes/samples \
   --cache-control "public, max-age=2592000, immutable" --region ap-northeast-1
-aws s3 sync ./data/nuscenes/maps s3://{プロジェクト名}-data/data/maps \
+aws s3 sync ${HOST_DATA_ROOT}/nuscenes/maps s3://{プロジェクト名}-data/data/nuscenes/maps \
   --region ap-northeast-1
-aws s3 sync ./data/nuscenes/v1.0-mini s3://{プロジェクト名}-data/data/v1.0-mini \
+aws s3 sync ${HOST_DATA_ROOT}/nuscenes/v1.0-mini s3://{プロジェクト名}-data/data/nuscenes/v1.0-mini \
   --region ap-northeast-1
+
+# 別のデータセットルートを追加する場合は dataroot を変えて同じ形で送る
+# aws s3 sync ${HOST_DATA_ROOT}/tractor/samples s3://{プロジェクト名}-data/data/tractor/samples \
+#   --cache-control "public, max-age=2592000, immutable" --region ap-northeast-1
 ```
 
 以下でアップロード後のファイル数とサイズを確認（サイズが事前確認と対応していればOK）
 
 ```bash
-aws s3 ls s3://{プロジェクト名}-data/data/samples/ --recursive --summarize \
+aws s3 ls s3://{プロジェクト名}-data/data/nuscenes/samples/ --recursive --summarize \
   | tail -2
-aws s3 ls s3://{プロジェクト名}-data/data/maps/ --recursive --summarize \
+aws s3 ls s3://{プロジェクト名}-data/data/nuscenes/maps/ --recursive --summarize \
   | tail -2
-aws s3 ls s3://{プロジェクト名}-data/data/v1.0-mini/ --recursive --summarize \
+aws s3 ls s3://{プロジェクト名}-data/data/nuscenes/v1.0-mini/ --recursive --summarize \
   | tail -2
 ```
 
@@ -1369,23 +1384,39 @@ AWSコンソールからSystems Manager → Parameter Storeで`/{プロジェク
 以下のフォルダ構成でデータが設置されている前提でアップロードしていきます（`v1.0-mini`の部分はデータセットに応じて適宜変更）
 
 ```
-project_root
-└── data/nuscenes/
+$HOST_DATA_ROOT/
+└── nuscenes/           ← データセットルート（この名前が S3 キーの dataroot になる）
     ├── samples/        ← ✅ S3にアップロード（カメラ画像・LiDAR）
     ├── sweeps/         ← ❌ アップロード不要（アプリの可視化対象外）
     ├── maps/           ← ✅ S3にアップロード（basemap画像）
     └── v1.0-mini/      ← ✅ S3にアップロード（DBインポート用に一時的にアップロード）
 ```
 
-以下コマンドでS3にnuScenes形式データをアップロード（プロジェクトのルートフォルダで実行してください）
+S3 のキーは **`data/{dataroot}/{相対パス}`** の形で、ローカルの
+`/data/{dataroot}/{相対パス}` と 1 対 1 で対応します（`{dataroot}` は
+`datasets.dataroot` / `map_sets.dataroot` の値 = `--dataset-root` / `--map-set-root` に
+渡す値）。複数のデータセットを同じバケットに置いても、`samples/` のような
+共通の名前が衝突しません。
+
+> **注意:** dataroot が入る前のレイアウト（`data/samples/...`）とは**非互換**です。
+> 旧レイアウトへのフォールバックは実装していないので、既存のオブジェクトがある場合は
+> 新レイアウトで再アップロードしてください。
+
+以下コマンドでS3にnuScenes形式データをアップロードします。
+キーの `data/` の直後に **dataroot が 1 階層入る**点に注意してください
+（ここでは `nuscenes`。`--dataset-root` / `--map-set-root` に渡す値と一致させます）。
 
 ```zsh
-aws s3 sync ./data/nuscenes/samples s3://{プロジェクト名}-data/data/samples \
+aws s3 sync ${HOST_DATA_ROOT}/nuscenes/samples s3://{プロジェクト名}-data/data/nuscenes/samples \
   --cache-control "public, max-age=2592000, immutable" --region ap-northeast-1
-aws s3 sync ./data/nuscenes/maps s3://{プロジェクト名}-data/data/maps \
+aws s3 sync ${HOST_DATA_ROOT}/nuscenes/maps s3://{プロジェクト名}-data/data/nuscenes/maps \
   --region ap-northeast-1
-aws s3 sync ./data/nuscenes/v1.0-mini s3://{プロジェクト名}-data/data/v1.0-mini \
+aws s3 sync ${HOST_DATA_ROOT}/nuscenes/v1.0-mini s3://{プロジェクト名}-data/data/nuscenes/v1.0-mini \
   --region ap-northeast-1
+
+# 別のデータセットルートを追加する場合は dataroot を変えて同じ形で送る
+# aws s3 sync ${HOST_DATA_ROOT}/tractor/samples s3://{プロジェクト名}-data/data/tractor/samples \
+#   --cache-control "public, max-age=2592000, immutable" --region ap-northeast-1
 ```
 
 ##### ECRへのイメージプッシュ

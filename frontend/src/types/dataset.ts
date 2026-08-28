@@ -5,7 +5,8 @@ export interface Dataset {
   name:         string
   dataset_type: string
   version:      string | null
-  dataroot:     string | null
+  /** DATA_ROOT からの相対パス（例: 'nuscenes', 'tractor'） */
+  dataroot:     string
   description:  string | null
   created_at:   string
   /** マップ未紐付けの場合は null（Map / Sample&Map が使えない状態） */
@@ -33,6 +34,8 @@ export interface MapSet {
   name:        string
   source:      string
   version:     string | null
+  /** DATA_ROOT からの相対パス（例: 'nuscenes', 'maps1'） */
+  dataroot:    string
   description: string | null
   created_at:  string
 }

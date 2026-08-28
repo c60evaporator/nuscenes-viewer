@@ -9,10 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.converters.geometry import to_geojson_feature_collection
 from app.converters.map import MapConverter
 from app.dependencies import CurrentDataset, get_db
+from app.repositories.dataset import MapSetRepository
 from app.repositories.map import MapRepository
 from app.schemas.common import PaginatedResponse
 from app.schemas.map import GeoJSONFeatureCollection, MapLayer, MapMetaResponse
-from app.lib.basemap import UnsafeBasemapPath, assert_within_dataroot
+from app.lib.paths import UnsafeDataPath
 from app.lib.storage import read_file
 
 router = APIRouter(tags=["maps"])
@@ -84,12 +85,15 @@ async def get_map_geojson(
 # ── Basemap PNG ───────────────────────────────────────────────────────────────
 
 # 配信元のファイルは map_meta.basemap_path（map_set ごとに別ファイルを指しうる）。
-# 同じファイルを指す map_set 間ではキャッシュを共有したいので、キーはパスにする。
-_basemap_cache: dict[str, bytes] = {}
+# basemap_path は map_set.dataroot からの相対パスなので、キーは必ず
+# (dataroot, basemap_path) の組にする。パスだけをキーにすると、別々のルートに
+# 置かれた同名ファイル（nuScenes 標準の maps/<hash>.png は複数ルートで同名になる）
+# を取り違えて配信してしまう。同じルートの同じパスならキャッシュは共有される。
+_basemap_cache: dict[tuple[str, str], bytes] = {}
 
 
-def _process_basemap(basemap_path: str) -> bytes:
-    data = read_file(basemap_path)
+def _process_basemap(dataroot: str, basemap_path: str) -> bytes:
+    data = read_file(dataroot, basemap_path)
     Image.MAX_IMAGE_PIXELS = None  # trusted local files from NuScenes dataset
     img = Image.open(io.BytesIO(data))
     img.thumbnail((4096, 4096), Image.LANCZOS)
@@ -116,20 +120,25 @@ async def get_map_basemap(
     basemap_path = await repo.get_basemap_path(dataset.map_set_id, location)
     if not basemap_path:
         raise HTTPException(status_code=404, detail=_NO_BASEMAP_IMAGE)
-    # パスは DB 由来だが、配信時にもデータルート外を指していないことを確認する
-    try:
-        assert_within_dataroot(basemap_path)
-    except UnsafeBasemapPath:
-        raise HTTPException(status_code=404, detail="Basemap not found")
 
-    if basemap_path not in _basemap_cache:
+    # basemap は dataset ではなく map_set のルート基準（共有時に壊れないように）
+    map_set = await MapSetRepository(db).get_by_id(dataset.map_set_id)
+    if map_set is None:
+        raise HTTPException(status_code=404, detail=_NO_MAP_SET)
+
+    cache_key = (map_set.dataroot, basemap_path)
+    if cache_key not in _basemap_cache:
         try:
-            _basemap_cache[basemap_path] = _process_basemap(basemap_path)
+            # パスは DB 由来だが、配信時にもデータルート外を指していないことを確認する
+            # （検証は _process_basemap → read_file → resolve_data_path の中で行われる）
+            _basemap_cache[cache_key] = _process_basemap(map_set.dataroot, basemap_path)
+        except UnsafeDataPath:
+            raise HTTPException(status_code=404, detail="Basemap not found")
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Basemap not found")
 
     return StreamingResponse(
-        io.BytesIO(_basemap_cache[basemap_path]),
+        io.BytesIO(_basemap_cache[cache_key]),
         media_type="image/png",
         headers={"Cache-Control": "public, max-age=86400"},
     )

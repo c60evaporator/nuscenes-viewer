@@ -21,8 +21,9 @@ from pathlib import Path
 import pytest
 from httpx import AsyncClient
 
-from app.core.config import settings
+from app.lib.paths import resolve_data_path
 from app.models.map import MapMeta
+from app.models.map_set import MapSet
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,14 +57,16 @@ _BASEMAP_FILENAMES: dict[str, str] = {
 }
 
 
-def _basemap_path(location: str) -> Path:
+def _basemap_path(map_set_root: str, location: str) -> Path:
+    """basemap PNG の実パス。map_set.dataroot 起点で解決する（dataset.dataroot ではない）。"""
     filename = _BASEMAP_FILENAMES.get(location, f"{location}.png")
-    return Path(settings.NUSCENES_DATAROOT) / "maps" / filename
+    return resolve_data_path(map_set_root, f"maps/{filename}")
 
 
-def _skip_if_no_basemap(location: str) -> None:
-    if not _basemap_path(location).exists():
-        pytest.skip(f"Basemap file not found: {_basemap_path(location)}")
+def _skip_if_no_basemap(map_set_root: str, location: str) -> None:
+    path = _basemap_path(map_set_root, location)
+    if not path.exists():
+        pytest.skip(f"Basemap file not found: {path}")
 
 
 @pytest.fixture
@@ -84,30 +87,47 @@ async def real_map_dataset_id(db_session: AsyncSession) -> str:
     return dataset_id
 
 
+@pytest.fixture
+async def real_map_set_dataroot(db_session: AsyncSession, real_map_dataset_id: str) -> str:
+    """real_map_dataset_id が参照する map_set の dataroot.
+
+    basemap の実ファイルは map_set.dataroot 起点で解決するため、
+    dataset を決めたのと同じクエリ結果から引く（別々に引くとずれる可能性がある）。
+    """
+    dataroot = await db_session.scalar(
+        select(MapSet.dataroot)
+        .join(Dataset, Dataset.map_set_id == MapSet.id)
+        .where(Dataset.id == real_map_dataset_id)
+    )
+    if dataroot is None:
+        pytest.skip("map_set が見つかりません")
+    return dataroot
+
+
 # ── GET /api/v1/maps/{location}/basemap ───────────────────────────────────────
 
-async def test_basemap_returns_200(client: AsyncClient, real_map_dataset_id: str):
-    _skip_if_no_basemap("boston-seaport")
+async def test_basemap_returns_200(client: AsyncClient, real_map_dataset_id: str, real_map_set_dataroot: str):
+    _skip_if_no_basemap(real_map_set_dataroot, "boston-seaport")
     resp = await client.get(api_url("/api/v1/maps/boston-seaport/basemap", real_map_dataset_id))
     assert resp.status_code == 200
 
 
-async def test_basemap_content_type_is_png(client: AsyncClient, real_map_dataset_id: str):
-    _skip_if_no_basemap("boston-seaport")
+async def test_basemap_content_type_is_png(client: AsyncClient, real_map_dataset_id: str, real_map_set_dataroot: str):
+    _skip_if_no_basemap(real_map_set_dataroot, "boston-seaport")
     resp = await client.get(api_url("/api/v1/maps/boston-seaport/basemap", real_map_dataset_id))
     assert resp.headers["content-type"].startswith("image/png")
 
 
-async def test_basemap_body_not_empty(client: AsyncClient, real_map_dataset_id: str):
-    _skip_if_no_basemap("boston-seaport")
+async def test_basemap_body_not_empty(client: AsyncClient, real_map_dataset_id: str, real_map_set_dataroot: str):
+    _skip_if_no_basemap(real_map_set_dataroot, "boston-seaport")
     resp = await client.get(api_url("/api/v1/maps/boston-seaport/basemap", real_map_dataset_id))
     assert len(resp.content) > 0
 
 
 @pytest.mark.parametrize("location", _ALL_LOCATIONS)
-async def test_basemap_all_locations_return_200(client: AsyncClient, location: str, real_map_dataset_id: str):
+async def test_basemap_all_locations_return_200(client: AsyncClient, location: str, real_map_dataset_id: str, real_map_set_dataroot: str):
     """実在する全 4 ロケーションで 200 が返ること。"""
-    _skip_if_no_basemap(location)
+    _skip_if_no_basemap(real_map_set_dataroot, location)
     resp = await client.get(api_url(f"/api/v1/maps/{location}/basemap", real_map_dataset_id))
     assert resp.status_code == 200
 

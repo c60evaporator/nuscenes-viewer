@@ -11,6 +11,7 @@ from sqlalchemy.pool import NullPool
 from app.core.config import settings
 from app.dependencies import get_db
 from app.json_conversion.tokens import make_token_mapper
+from app.lib.paths import resolve_data_path
 from app.main import app
 from app.models.annotation import Category, Instance, SampleAnnotation
 from app.models.annotation_edit import AnnotationEdit
@@ -30,6 +31,11 @@ _TEST_MAP_SET_ID = "00000000-0000-4000-8000-0000000000fe"
 _NOMAP_DATASET_ID = "00000000-0000-4000-8000-0000000000fc"
 # cross-dataset ガード検証用の 2 つ目のデータセット
 _OTHER_DATASET_ID = "00000000-0000-4000-8000-0000000000fb"
+# datasets.dataroot / map_sets.dataroot は NOT NULL（DATA_ROOT からの相対パス）。
+# 実データを読むテストは real_* fixture が DB の実 dataroot を使うので、
+# ここは「行を作るために必要な値」でしかない
+_TEST_DATAROOT = "test-dataroot"
+_OTHER_DATAROOT = "other-dataroot"
 
 
 _API_PREFIX = "/api/v1"
@@ -185,6 +191,7 @@ async def dataset(db_session: AsyncSession) -> dict[str, str]:
         name="test-map-set",
         source="nuscenes",
         version="1.3",
+        dataroot=_TEST_DATAROOT,
     )
     db_session.add(map_set)
     await db_session.flush()
@@ -194,6 +201,7 @@ async def dataset(db_session: AsyncSession) -> dict[str, str]:
         name="test-dataset",
         dataset_type="nuscenes",
         version="v1.0-test",
+        dataroot=_TEST_DATAROOT,
         map_set_id=_TEST_MAP_SET_ID,
     )
     db_session.add(ds)
@@ -209,6 +217,7 @@ async def dataset_without_map_set(db_session: AsyncSession) -> str:
         name="test-dataset-nomap",
         dataset_type="nuscenes",
         version="v1.0-test",
+        dataroot=_TEST_DATAROOT,
         map_set_id=None,
     )
     db_session.add(ds)
@@ -224,6 +233,8 @@ async def other_dataset(db_session: AsyncSession, dataset: dict[str, str]) -> st
         name="test-dataset-other",
         dataset_type="nuscenes",
         version="v1.0-test",
+        # 別ルートを指す（dataroot ごとにパス解決が分かれることの検証に使う）
+        dataroot=_OTHER_DATAROOT,
         map_set_id=dataset["map_set_id"],
     )
     db_session.add(ds)
@@ -512,6 +523,18 @@ async def real_dataset_id(db_session: AsyncSession) -> str:
         pytest.skip("No SampleAnnotation in DB")
     return dataset_id
 
+async def _real_file_path(db_session: AsyncSession, sd: SampleData) -> Path:
+    """実データの絶対パスを返す（sd が属する dataset の dataroot 起点）.
+
+    sample_data.filename は dataset ルートからの相対パスなので、
+    DATA_ROOT だけでは解決できず dataset.dataroot と組で解く必要がある。
+    """
+    dataroot = await db_session.scalar(
+        select(Dataset.dataroot).where(Dataset.id == sd.dataset_id)
+    )
+    return resolve_data_path(dataroot, sd.filename)
+
+
 @pytest.fixture
 async def real_lidar_sample_data(db_session: AsyncSession) -> tuple[str, str]:
     """実際の .pcd.bin がある LIDAR_TOP SampleData の (token, dataset_id) を返す。
@@ -531,7 +554,7 @@ async def real_lidar_sample_data(db_session: AsyncSession) -> tuple[str, str]:
     sd = result.scalar_one_or_none()
     if sd is None:
         pytest.skip("No LiDAR SampleData in DB")
-    path = Path(settings.NUSCENES_DATAROOT) / sd.filename
+    path = await _real_file_path(db_session, sd)
     if not path.exists():
         pytest.skip(f"LiDAR file not found: {path}")
     return sd.token, sd.dataset_id
@@ -557,7 +580,7 @@ async def real_camera_sample_data(db_session: AsyncSession) -> tuple[str, str]:
     sd = result.scalar_one_or_none()
     if sd is None:
         pytest.skip("No CAM_FRONT SampleData in DB")
-    path = Path(settings.NUSCENES_DATAROOT) / sd.filename
+    path = await _real_file_path(db_session, sd)
     if not path.exists():
         pytest.skip(f"Camera file not found: {path}")
     return sd.token, sd.dataset_id

@@ -99,7 +99,10 @@ async def test_link_requires_force_when_already_linked(
 ):
     """別の map_set が既に紐付いている場合は force なしで失敗する。"""
     ds = await _get_dataset(db_session, dataset["dataset_id"])  # 既に test-map-set 紐付け済み
-    other = MapSet(id=_OTHER_MAP_SET_ID, name="other-map-set", source="nuscenes")
+    other = MapSet(
+        id=_OTHER_MAP_SET_ID, name="other-map-set", source="nuscenes",
+        dataroot="other-map-root",
+    )
     db_session.add(other)
     await db_session.flush()
 

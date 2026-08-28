@@ -20,12 +20,16 @@ Procedure
 - Download nuScenes dataset
 - Download Map expansion
 
-If `data/nuscenes` folder doesn't exist, please create it as follows:
+The commands below use `$HOST_DATA_ROOT` — the host directory you set in `.env`, which is
+mounted at `/data` in the container. Create the dataset root under it if it doesn't exist:
 
 ```bash
-cd data
-mkdir nuscenes
+mkdir -p ${HOST_DATA_ROOT}/nuscenes
 ```
+
+`nuscenes` here is the **dataset root name**, and it is what you pass to
+`--dataset-root` / `--map-set-root` when importing. You can use any name and keep several
+roots side by side (e.g. `nuscenes/`, `tractor/`).
 
 ### Sign up to nuScenes
 
@@ -50,7 +54,7 @@ Trainval is a huge subset, so first, downloading Mini dataset and cheking the op
 You can download Mini subset by wget without login.
 
 ```bash
-cd data/nuscenes
+cd ${HOST_DATA_ROOT}/nuscenes
 wget https://www.nuscenes.org/data/v1.0-mini.tgz
 ```
 
@@ -102,7 +106,7 @@ root/
 Extract the metadata
 
 ```bash
-cd data/nuscenes
+cd ${HOST_DATA_ROOT}/nuscenes
 tar -xf v1.0-trainval_meta.tgz
 ```
 
@@ -284,7 +288,7 @@ root/
 Unzip the file as follows:
 
 ```bash
-cd data/nuscenes/maps
+cd ${HOST_DATA_ROOT}/nuscenes/maps
 unzip nuScenes-map-expansion-v1.3.zip
 ```
 

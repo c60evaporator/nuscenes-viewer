@@ -175,6 +175,7 @@ class TestSceneImportSuccess:
             name="test-dataset-2",
             dataset_type="nuscenes",
             version="v1.0-test",
+            dataroot="test-dataroot-2",
             map_set_id=ref_data["map_set_id"],
         )
         # 2 つ目の dataset にも同じ location / sensor（source token 同一）を用意する

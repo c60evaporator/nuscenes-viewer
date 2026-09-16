@@ -4,13 +4,13 @@
 
 ## パイプライン一覧
 
-以下の4種類のパイプラインから選択する（パイプライン2はなくてもいいかも。とりあえず1,3,4を作る）
+以下の3種類のパイプラインから選択する
 
-1. 3D Det / Tracking
-2. Instance Seg / Tracking / Depth & Box Fit
-3. 2D Det / Instance-Tracking / Depth＆Box Fit
-4. Instance-Tracking / Depth＆Box Fit
-
+|パイプライン|メリット|デメリット|
+|---|---|---|
+|3D Det / Tracking|パイプラインがダイレクトでシンプル|3D Detectionモデルの学習が必要|
+|2D Det / Instance-Tracking / Depth＆Box Fit|学習不要<br>人力修正がしやすい|パイプラインが複雑で個々のモジュールのミスが積算される|
+|Instance-Tracking / Depth＆Box Fit|学習不要<br>パイプラインも比較的シンプル|人力修正が困難<br>テキストプロンプトへの依存性が高い|
 
 ## 処理フロー概要
 
@@ -62,14 +62,14 @@ flowchart TD
     class manual_3dbox_fix Manual
 ```
 
-### パイプライン3. 2D Det / Instance-Tracking / Depth＆Box Fit
+### パイプライン2. 2D Det / Instance-Tracking / Depth＆Box Fit
 
 ```mermaid
 flowchart TD
     input_images((Multi frame<br>Surround camera images))
     lidars((Multi frame<br>Lidar pointcloud))
     %% 2d object detection
-    subgraph 2d_det_sub["3D Object Detectionタブ"]
+    subgraph 2d_det_sub["Detection2Dタブ"]
         loop_frames@{ shape: notch-pent, label: "for every N frames" }
         images((Surround<br>camera images))
         loop_cameras@{ shape: notch-pent, label: "for each camera" }
@@ -108,12 +108,11 @@ flowchart TD
         instance_tracking_input((list of ImageSample))
         instance_tracking_forward[Forward Instance Seg Tracking<br>INSTANCE_SEGMENTATION_TRACKING_2D<br>エージェント）]
         instance_tracking_backward[Backward Instance Seg Tracking<br>INSTANCE_SEGMENTATION_TRACKING_2D<br>エージェント）]
-        tracklet_matching[Tracklet Matching<br/>（同カメラ同一インスタンス結合）]
+        tracklet_matching[Tracklet Matching<br/>（IoUマッチングによるtrack_id引き継ぎ）]
         instance_tracking_output((list of<br>InstanceSegmentation2DSequence))
         loop_frames_end2[end for]
         loop_cameras_end2[end for]
         manual_point_prompts@{ shape: trap-t, label: "Manual point prompts" }
-        mask_cam_merge[Camera Instance Merge<br/>（別カメラ同一インスタンス結合）]
         multi_frame_instance_masks((Multi frame<br>instance masks))
         loop_cameras2 --> loop_frames2
         loop_frames2 --> instance_tracking_input
@@ -123,18 +122,17 @@ flowchart TD
         2d_det_result -->|prompt| instance_tracking_backward
         instance_tracking_forward --> instance_tracking_output
         instance_tracking_backward --> instance_tracking_output
-        instance_tracking_output --> loop_frames_end2
+        instance_tracking_output --> tracklet_matching
+        tracklet_matching --> loop_frames_end2
         loop_frames_end2 --> loop_cameras_end2
         loop_cameras_end2 --> manual_point_prompts
-        manual_point_prompts --> tracklet_matching
-        tracklet_matching --> mask_cam_merge
-        mask_cam_merge --> multi_frame_instance_masks
+        manual_point_prompts --> multi_frame_instance_masks
     end
     style instance_tracking_sub fill:#efe
     input_images --> loop_cameras2
 
     %% Depth & Box Fit
-    subgraph depth_box_fit_sub["Depth ＆ Box Fitタブ"]
+    subgraph depth_box_fit_sub["Depth Boxfittingタブ"]
         loop_cameras3@{ shape: notch-pent, label: "for each camera" }
         use_pose_conditioned{Use<br>Pose Cond.？}
         depth_est_pose_cond["Depth Estimation<br>（Pose Conditioned）"]
@@ -159,42 +157,55 @@ flowchart TD
         loop_frames4 --> pseudo_lidar
         pseudo_lidar --> sky_removal
         sky_removal --> pseudo_pointcloud
+        pseudo_pointcloud --> loop_mask
 
         loop_frames5@{ shape: notch-pent, label: "for each frame" }
         ground_removal["Ground removal"]
+        merge_sweeps["Merge sweeps"]
         pointcloud((LiDAR pointcloud))
         loop_frames5 --> ground_removal
-        ground_removal --> pointcloud
+        ground_removal --> merge_sweeps
+        merge_sweeps --> pointcloud
+        pointcloud --> loop_mask
 
         loop_frames6@{ shape: notch-pent, label: "for each frame" }
         mask_morphology["Mask morphology"]
         instance_masks((Instance masks))
         loop_mask@{ shape: notch-pent, label: "for each mask" }
-        pseudo_to_mask[Project pseudo pointcloud<br>to mask]
-        lidar_to_mask[Project pseudo pointcloud to mask<br/>（点群をマスクに投影）]
-        pseudo_outlier_removal[Pseudo pointcloud outlier remove<br/>（外れ値除去）]
-        point_dist_thresholding["LiDAR point<br>distance thresholding<br>（pseudoと比較）"]
-        point_clustering["LiDAR point clustering"]
-        num_points{Num LiDAR points<br>> threshold}
-        merge_pointcloud["Merge LiDAR-pseudo<br>pointclouds"]
-        box_fitting["Box fitting"]
         loop_frames6 --> mask_morphology
         mask_morphology --> instance_masks
         instance_masks --> loop_mask
-        pseudo_pointcloud --> loop_mask
-        pointcloud --> loop_mask
+
+        pseudo_to_mask[Project pseudo pointcloud to mask<br/>（Depth点群をマスク投影）]
+        pseudo_outlier_removal[Pseudo pointcloud outlier remove<br/>（外れ値除去）]
+        inst_pseudo_pointcloud((Instance<br>pseudo pointcloud))
         loop_mask --> pseudo_to_mask
         pseudo_to_mask --> pseudo_outlier_removal
-        pseudo_outlier_removal --> lidar_to_mask
-        lidar_to_mask --> point_dist_thresholding
-        point_dist_thresholding --> point_clustering
-        point_clustering --> num_points
-        num_points -->|yes| merge_pointcloud
-        merge_pointcloud --> box_fitting
+        pseudo_outlier_removal --> inst_pseudo_pointcloud
 
+        lidar_to_mask[Project pseudo pointcloud to mask<br/>（LiDAR点群をマスク投影）]
+        lidar_outlier_removal[LiDAR outlier remove<br/>（外れ値除去）]
+        inst_lidar_pointcloud((Instance<br>LiDAR pointcloud))
+        loop_mask --> lidar_to_mask
+        lidar_to_mask --> lidar_outlier_removal
+        lidar_outlier_removal --> inst_lidar_pointcloud
+
+        num_lidar_points_threshold{Num LiDAR points<br>> threshold}
+        lidar_pseudo_merge["Merge LiDAR and pseudo pointcloud"]
         use_pseudo_only["Use pseudo<br>pointcloud only"]
-        num_points -->|no| use_pseudo_only
-        use_pseudo_only --> box_fitting
+        inter_cam_inst_merge[Inter-cam Instance Merge<br/>（別カメラ同一インスタンス結合）]
+        inst_pointcloud((Merged<br>Instance pointcloud))
+        inst_lidar_pointcloud --> num_lidar_points_threshold
+        num_lidar_points_threshold -->|yes| lidar_pseudo_merge
+        inst_pseudo_pointcloud --> lidar_pseudo_merge
+        num_lidar_points_threshold -->|no| use_pseudo_only
+        inst_pseudo_pointcloud --> use_pseudo_only
+        lidar_pseudo_merge --> inter_cam_inst_merge
+        use_pseudo_only --> inter_cam_inst_merge
+        inter_cam_inst_merge --> inst_pointcloud
+
+        box_fitting[Box fitting<br/>（点群に3Dバウンディングボックスをフィッティング）]
+        inst_pointcloud --> box_fitting
 
         loop_frames_end4[end for]
         3d_bbox_prop((3D bounding<br>box proposal))
@@ -218,8 +229,8 @@ flowchart TD
     classDef Data fill:#292,color:#fff,stroke:#333;
 
     class 2d_det,classification,instance_tracking_forward,instance_tracking_backward,depth_est_pose_cond,depth_est Agent;
-    class input_images,lidars,images,image_sample,2d_det_output,cropped_image_sample,2d_det_result,instance_tracking_input,instance_tracking_output,multi_frame_instance_masks,instance_masks,multi_depth_images,pseudo_pointcloud,pointcloud,3d_bbox_prop,final_3d_bboxes Data;
-    class tracklet_matching,mask_cam_merge,mask_morphology,pseudo_lidar,sky_removal,pseudo_to_mask,ground_removal,lidar_to_mask,point_clustering,pseudo_outlier_removal,point_dist_thresholding,merge_pointcloud,use_pseudo_only,box_fitting Process
+    class input_images,lidars,images,image_sample,2d_det_output,cropped_image_sample,2d_det_result,instance_tracking_input,instance_tracking_output,multi_frame_instance_masks,instance_masks,multi_depth_images,pseudo_pointcloud,inst_pseudo_pointcloud,inst_lidar_pointcloud,inst_pointcloud,3d_bbox_prop,final_3d_bboxes Data;
+    class tracklet_matching,mask_cam_merge,mask_morphology,pseudo_lidar,sky_removal,pseudo_to_mask,ground_removal,merge_sweeps,lidar_to_mask,pseudo_outlier_removal,lidar_outlier_removal,lidar_pseudo_merge,use_pseudo_only,inter_cam_inst_merge,box_fitting Process
     class manual_box_fix,manual_point_prompts,manual_3dbox_fix Manual
 ```
 
@@ -236,7 +247,7 @@ flowchart TD
 |`OBJECT_DETECTION_3D`|3D物体検出|`jidohub.core.schemas.Sample`|`jidohub.core.schemas.Detection3DOutput`|
 |`OBJECT_TRACKING_3D`|3Dトラッキング|`jidohub.core.schemas.Tracking3DInput`|`jidohub.core.schemas.Detection3DSequence`|
 
-#### パイプライン3. 2D Det / Instance-Tracking / Depth＆Box Fit
+#### パイプライン2. 2D Det / Instance-Tracking / Depth＆Box Fit
 
 |エージェントのTask名|概要|入力dataclass|出力dataclass|
 |---|---|---|---|
@@ -381,4 +392,3 @@ flowchart TD
     class MaskMerge,ImageCrop,LidarToMask,GroundRemoval,PointClustering,OrientedBoxFitting,PseudoLidar,PointMap,PointTrack Hardcode;
     class input_image,lidar,instance_mask,cropped_image,class_label,3d_bbox_prop Data;
 ```
-

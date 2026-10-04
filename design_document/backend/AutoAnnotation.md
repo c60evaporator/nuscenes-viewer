@@ -78,8 +78,11 @@ flowchart TD
         2d_det_output((Detection2DOutput))
         loop_boxes@{ shape: notch-pent, label: "for each bbox" }
         cropped_image_sample((cropped ImageSample))
-        classification[Image Classification<br>IMAGE_CLASSIFICATION_2D<br>エージェント）]
+        classification[Image Classification<br>（IMAGE_CLASSIFICATION_2D<br>エージェント）]
         loop_boxes_end[end for]
+        ios_box_merge[IoS box merge<br>（IoSによる内包に近いボックス同士の結合）]
+        no_box_in_cam{No box in cam？}
+        whole_image_cls[Whole-Image classification<br>（画像全体でのSigLIP2判定）]
         loop_cameras_end[end for]
         loop_frames_end[end for]
         manual_box_fix@{ shape: trap-t, label: "Manual box fix" }
@@ -93,7 +96,11 @@ flowchart TD
         loop_boxes --> cropped_image_sample
         cropped_image_sample --> classification
         classification --> loop_boxes_end
-        loop_boxes_end --> loop_cameras_end
+        loop_boxes_end --> ios_box_merge
+        ios_box_merge --> no_box_in_cam
+        no_box_in_cam --> |yes| whole_image_cls
+        whole_image_cls --> loop_cameras_end
+        no_box_in_cam --> |no| loop_cameras_end
         loop_cameras_end --> loop_frames_end
         loop_frames_end --> manual_box_fix
         manual_box_fix --> 2d_det_result
@@ -144,7 +151,7 @@ flowchart TD
         loop_frames4@{ shape: notch-pent, label: "for each frame" }
         pseudo_lidar["Pseudo LiDAR"]
         sky_removal["Sky removal"]
-        pseudo_pointcloud((pseudo pointcloud))
+        depth_pointcloud((depth pointcloud))
         loop_cameras3 --> use_pose_conditioned
         use_pose_conditioned --> |yes| depth_est_pose_cond
         use_pose_conditioned --> |no| loop_frames3
@@ -156,8 +163,8 @@ flowchart TD
         multi_depth_images --> loop_frames4
         loop_frames4 --> pseudo_lidar
         pseudo_lidar --> sky_removal
-        sky_removal --> pseudo_pointcloud
-        pseudo_pointcloud --> loop_mask
+        sky_removal --> depth_pointcloud
+        depth_pointcloud --> loop_mask
 
         loop_frames5@{ shape: notch-pent, label: "for each frame" }
         ground_removal["Ground removal"]
@@ -176,14 +183,14 @@ flowchart TD
         mask_morphology --> instance_masks
         instance_masks --> loop_mask
 
-        pseudo_to_mask[Project pseudo pointcloud to mask<br/>（Depth点群をマスク投影）]
-        pseudo_outlier_removal[Pseudo pointcloud outlier remove<br/>（外れ値除去）]
-        inst_pseudo_pointcloud((Instance<br>pseudo pointcloud))
-        loop_mask --> pseudo_to_mask
-        pseudo_to_mask --> pseudo_outlier_removal
-        pseudo_outlier_removal --> inst_pseudo_pointcloud
+        depth_to_mask[Project depth pointcloud to mask<br/>（Depth点群をマスク投影）]
+        depth_outlier_removal[Depth pointcloud outlier remove<br/>（外れ値除去）]
+        inst_depth_pointcloud((Instance<br>depth pointcloud))
+        loop_mask --> depth_to_mask
+        depth_to_mask --> depth_outlier_removal
+        depth_outlier_removal --> inst_depth_pointcloud
 
-        lidar_to_mask[Project pseudo pointcloud to mask<br/>（LiDAR点群をマスク投影）]
+        lidar_to_mask[Project depth pointcloud to mask<br/>（LiDAR点群をマスク投影）]
         lidar_outlier_removal[LiDAR outlier remove<br/>（外れ値除去）]
         inst_lidar_pointcloud((Instance<br>LiDAR pointcloud))
         loop_mask --> lidar_to_mask
@@ -191,17 +198,19 @@ flowchart TD
         lidar_outlier_removal --> inst_lidar_pointcloud
 
         num_lidar_points_threshold{Num LiDAR points<br>> threshold}
-        lidar_pseudo_merge["Merge LiDAR and pseudo pointcloud"]
-        use_pseudo_only["Use pseudo<br>pointcloud only"]
+        correct_depth_by_lidar["Correct depth pointcloud by LiDAR"]
+        lidar_depth_merge["Merge LiDAR and depth pointcloud"]
+        use_depth_only["Use depth<br>pointcloud only"]
         inter_cam_inst_merge[Inter-cam Instance Merge<br/>（別カメラ同一インスタンス結合）]
         inst_pointcloud((Merged<br>Instance pointcloud))
         inst_lidar_pointcloud --> num_lidar_points_threshold
-        num_lidar_points_threshold -->|yes| lidar_pseudo_merge
-        inst_pseudo_pointcloud --> lidar_pseudo_merge
-        num_lidar_points_threshold -->|no| use_pseudo_only
-        inst_pseudo_pointcloud --> use_pseudo_only
-        lidar_pseudo_merge --> inter_cam_inst_merge
-        use_pseudo_only --> inter_cam_inst_merge
+        num_lidar_points_threshold -->|yes| correct_depth_by_lidar
+        inst_depth_pointcloud --> correct_depth_by_lidar
+        correct_depth_by_lidar --> lidar_depth_merge
+        num_lidar_points_threshold -->|no| use_depth_only
+        inst_depth_pointcloud --> use_depth_only
+        lidar_depth_merge --> inter_cam_inst_merge
+        use_depth_only --> inter_cam_inst_merge
         inter_cam_inst_merge --> inst_pointcloud
 
         box_fitting[Box fitting<br/>（点群に3Dバウンディングボックスをフィッティング）]
@@ -228,9 +237,9 @@ flowchart TD
     classDef Manual fill:#b33,color:#fff,stroke:#333;
     classDef Data fill:#292,color:#fff,stroke:#333;
 
-    class 2d_det,classification,instance_tracking_forward,instance_tracking_backward,depth_est_pose_cond,depth_est Agent;
-    class input_images,lidars,images,image_sample,2d_det_output,cropped_image_sample,2d_det_result,instance_tracking_input,instance_tracking_output,multi_frame_instance_masks,instance_masks,multi_depth_images,pseudo_pointcloud,inst_pseudo_pointcloud,inst_lidar_pointcloud,inst_pointcloud,3d_bbox_prop,final_3d_bboxes Data;
-    class tracklet_matching,mask_cam_merge,mask_morphology,pseudo_lidar,sky_removal,pseudo_to_mask,ground_removal,merge_sweeps,lidar_to_mask,pseudo_outlier_removal,lidar_outlier_removal,lidar_pseudo_merge,use_pseudo_only,inter_cam_inst_merge,box_fitting Process
+    class 2d_det,classification,whole_image_cls,instance_tracking_forward,instance_tracking_backward,depth_est_pose_cond,depth_est Agent;
+    class input_images,lidars,images,image_sample,2d_det_output,cropped_image_sample,2d_det_result,instance_tracking_input,instance_tracking_output,multi_frame_instance_masks,instance_masks,multi_depth_images,depth_pointcloud,inst_depth_pointcloud,inst_lidar_pointcloud,inst_pointcloud,3d_bbox_prop,final_3d_bboxes Data;
+    class ios_box_merge,tracklet_matching,mask_cam_merge,mask_morphology,pseudo_lidar,sky_removal,depth_to_mask,ground_removal,merge_sweeps,lidar_to_mask,depth_outlier_removal,lidar_outlier_removal,correct_depth_by_lidar,lidar_depth_merge,use_depth_only,inter_cam_inst_merge,box_fitting Process
     class manual_box_fix,manual_point_prompts,manual_3dbox_fix Manual
 ```
 

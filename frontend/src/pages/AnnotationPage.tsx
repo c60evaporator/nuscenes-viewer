@@ -307,13 +307,10 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
   // Sample 画面から遷移した場合は selectedSampleToken の初期値が入っているので素通りする。
   // Scene を切り替えたときは下のリセットで null に戻るため、新シーンの先頭が選ばれる。
   // useSamples は placeholderData を持たず切り替え中は samples が空になるので、
-  // 旧シーンのサンプルを誤って選ぶことはない
-  useEffect(() => {
-    if (instanceFilterMode) return
-    if (selectedSampleToken !== null) return
-    if (samples.length === 0) return
+  // 旧シーンのサンプルを誤って選ぶことはない（派生 state）
+  if (!instanceFilterMode && selectedSampleToken === null && samples.length > 0) {
     setSelectedSampleToken(samples[0].token)
-  }, [instanceFilterMode, selectedSampleToken, samples])
+  }
 
   // Sample フィルタ変更時: 編集セッションは必ず終了する（別サンプルの annotation を掴んでいるため）。
   // インスタンス選択は「新しいサンプルにも含まれるか」で決めるので、ここでは触らない
@@ -329,15 +326,15 @@ export default function AnnotationPage({ activeTab, onTabChange }: AnnotationPag
   // 選択中インスタンスが現在のサンプルに存在しなければ選択を解除する（存在すれば維持）。
   // 該当アノテーションの選択は selectedAnnotation が instance_token から引き当てるので自動追従する。
   // useSampleInstances は placeholderData を持たずサンプル切り替え中は undefined になるため、
-  // 一覧が届くまで判定しない（届く前に判定すると遷移元から引き継いだ選択まで消える）
-  useEffect(() => {
-      if (instanceFilterMode) return
-      if (!listSelectedInstanceToken) return
-      if (instanceSummaries === undefined) return
-      if (!instanceSummaries.some((is) => is.instance_token === listSelectedInstanceToken)) {
-          setListSelectedInstanceToken(null)
-      }
-  }, [instanceFilterMode, listSelectedInstanceToken, instanceSummaries])
+  // 一覧が届くまで判定しない（届く前に判定すると遷移元から引き継いだ選択まで消える。派生 state）
+  if (
+    !instanceFilterMode &&
+    listSelectedInstanceToken &&
+    instanceSummaries !== undefined &&
+    !instanceSummaries.some((is) => is.instance_token === listSelectedInstanceToken)
+  ) {
+    setListSelectedInstanceToken(null)
+  }
 
   // Instance フィルタ変更時にリセット (前回値と比較)
   const prevEffectiveInstanceTokenRef = useRef<string | null | undefined>(undefined)

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import {
   Dialog,
@@ -46,21 +46,21 @@ export default function ChangeDatasetModal({ open, onOpenChange }: ChangeDataset
   const datasets = useMemo(() => data?.items ?? [], [data])
   const filtered = useMemo(() => filterDatasets(datasets, query), [datasets, query])
 
-  // 開くたびに現在のデータセットを選択した状態に戻す
-  useEffect(() => {
+  // 開くたびに現在のデータセットを選択した状態に戻す（派生 state）
+  const openKey = open ? `open:${currentDatasetId ?? ''}` : 'closed'
+  const [prevOpenKey, setPrevOpenKey] = useState('closed')
+  if (prevOpenKey !== openKey) {
+    setPrevOpenKey(openKey)
     if (open) {
       setQuery('')
       setSelectedId(currentDatasetId)
       setConfirming(false)
     }
-  }, [open, currentDatasetId])
-
-  // 検索で選択中の行が消えたら先頭に寄せる（詳細ペインが空にならないように）
-  useEffect(() => {
-    if (filtered.length > 0 && !filtered.some((d) => d.id === selectedId)) {
-      setSelectedId(filtered[0].id)
-    }
-  }, [filtered, selectedId])
+  } else if (filtered.length > 0 && !filtered.some((d) => d.id === selectedId)) {
+    // 検索で選択中の行が消えたら先頭に寄せる（詳細ペインが空にならないように）。
+    // else にしているのは、上で戻した選択を同じレンダー内の古い selectedId で上書きしないため
+    setSelectedId(filtered[0].id)
+  }
 
   const selected  = datasets.find((d) => d.id === selectedId) ?? null
   const isCurrent = selected !== null && selected.id === currentDatasetId

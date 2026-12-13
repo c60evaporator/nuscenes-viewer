@@ -16,7 +16,7 @@ from httpx import AsyncClient
 
 from app.models.map import MapMeta
 
-from tests.conftest import _TEST_DATASET_ID, api_url as _url
+from tests.conftest import api_url as _url
 
 
 _MAP_META_TOKEN = "map-maptest-001"

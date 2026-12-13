@@ -286,6 +286,11 @@ export default function AnnotationEditPanel({
 
   const checkedAttrTokens = new Set((displayAnnotation?.attributes ?? []).map((a) => a.token))
 
+  // PATCH は visibility_token=null を「変更なし」と扱うため、設定済みの値は解除できない。
+  // 選べると保存後に元の値へ戻ってしまうので、編集モードでは「—」を選択不可にする
+  const visibilityClearable =
+    editSession?.mode !== 'edit' || editSession.history[0].visibility_token === null
+
   // ── 有効/無効の判定値 ─────────────────────────────────────────────────────
   const isEditing          = editMode !== 'view'
   const isAdd              = editMode === 'add'
@@ -504,9 +509,14 @@ export default function AnnotationEditPanel({
           disabled={!isEditing}
           value={displayAnnotation?.visibility_token ?? ''}
           style={selectFor(isEditing)}
-          onChange={() => {}}
+          onChange={(e) => {
+            if (!currentAnnotation) return
+            const visibility = visibilities.find((v) => v.token === e.target.value) ?? null
+            updateSessionLive({ visibility_token: visibility?.token ?? null, visibility })
+            commitChange()
+          }}
         >
-          <option value="">—</option>
+          <option value="" disabled={!visibilityClearable}>—</option>
           {visibilities.map((v) => (
             <option key={v.token} value={v.token}>{v.level}</option>
           ))}
@@ -540,7 +550,12 @@ export default function AnnotationEditPanel({
                 type="checkbox"
                 disabled={!isEditing}
                 checked={checkedAttrTokens.has(a.token)}
-                readOnly
+                onChange={(e) => {
+                  if (!currentAnnotation) return
+                  const others = currentAnnotation.attributes.filter((x) => x.token !== a.token)
+                  updateSessionLive({ attributes: e.target.checked ? [...others, a] : others })
+                  commitChange()
+                }}
                 style={{ accentColor: '#4A90D9', cursor: isEditing ? 'pointer' : 'not-allowed' }}
               />
               <span style={{ fontSize: '11px', color: '#9CA3AF' }}>{a.name}</span>

@@ -3,9 +3,14 @@
 POST /annotations (新規 BBox 追加) と DELETE /annotations/{token} (論理削除) を扱う.
 GET 系のマージ動作も併せて検証.
 """
+import pytest
 from httpx import AsyncClient
+from sqlalchemy import insert, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.annotation import SampleAnnotation
+from app.models.annotation import (
+    Attribute, SampleAnnotation, Visibility, annotation_attribute,
+)
 from tests.conftest import api_url
 
 
@@ -218,6 +223,89 @@ async def test_post_then_get_includes_new_annotation(
     list_resp = await client.get(api_url("/api/v1/annotations"))
     tokens = [item["token"] for item in list_resp.json()["items"]]
     assert new_token in tokens
+
+
+# ── visibility / attributes の編集 ─────────────────────────────────────────
+
+_ATTR_OLD, _ATTR_NEW = "attr-anntest-old", "attr-anntest-new"
+_VIS_OLD, _VIS_NEW = "vis-anntest-old", "vis-anntest-new"
+
+
+@pytest.fixture
+async def annotation_with_attrs(
+    db_session: AsyncSession, sample_annotation: SampleAnnotation
+) -> str:
+    """visibility と attribute が設定済みの元アノテーションを用意し token を返す."""
+    ds_id = sample_annotation.dataset_id
+    db_session.add_all([
+        Attribute(token=t, dataset_id=ds_id, name=t, description=None)
+        for t in (_ATTR_OLD, _ATTR_NEW)
+    ])
+    db_session.add_all([
+        Visibility(token=t, dataset_id=ds_id, level=t, description=None)
+        for t in (_VIS_OLD, _VIS_NEW)
+    ])
+    await db_session.flush()
+    sample_annotation.visibility_token = _VIS_OLD
+    await db_session.flush()
+    await db_session.execute(insert(annotation_attribute).values(
+        annotation_token=_ANN_TOKEN, attribute_token=_ATTR_OLD,
+    ))
+    # 実リクエストと同じく、セッションに何も載っていない状態から始める
+    db_session.expunge_all()
+    return _ANN_TOKEN
+
+
+async def _base_values(db: AsyncSession, token: str) -> tuple[str | None, list[str]]:
+    """編集差分を介さず、元テーブルの visibility_token と attribute_token を直接読む."""
+    vis = (await db.execute(
+        select(SampleAnnotation.visibility_token).where(SampleAnnotation.token == token)
+    )).scalar_one()
+    attrs = (await db.execute(
+        select(annotation_attribute.c.attribute_token)
+        .where(annotation_attribute.c.annotation_token == token)
+    )).scalars().all()
+    return vis, list(attrs)
+
+
+async def test_patch_visibility_and_attributes_is_reflected_in_get(
+    client: AsyncClient, db_session: AsyncSession, annotation_with_attrs: str
+):
+    """visibility / attributes の編集が PATCH と、その後の GET の両方に反映されること."""
+    url = api_url(f"/api/v1/annotations/{annotation_with_attrs}")
+    patched = await client.patch(
+        url, json={"visibility_token": _VIS_NEW, "attribute_tokens": [_ATTR_NEW]},
+    )
+    assert patched.status_code == 200
+    db_session.expunge_all()
+    for body in (patched.json(), (await client.get(url)).json()):
+        assert body["visibility_token"] == _VIS_NEW
+        assert body["visibility"]["token"] == _VIS_NEW
+        assert [a["token"] for a in body["attributes"]] == [_ATTR_NEW]
+
+
+async def test_patch_visibility_and_attributes_keeps_base_tables(
+    client: AsyncClient, db_session: AsyncSession, annotation_with_attrs: str
+):
+    """編集は annotation_edits にだけ保存され、元データのテーブルを書き換えないこと."""
+    resp = await client.patch(
+        api_url(f"/api/v1/annotations/{annotation_with_attrs}"),
+        json={"visibility_token": _VIS_NEW, "attribute_tokens": [_ATTR_NEW]},
+    )
+    assert resp.status_code == 200
+    assert await _base_values(db_session, annotation_with_attrs) == (_VIS_OLD, [_ATTR_OLD])
+
+
+async def test_patch_empty_attribute_tokens_clears_attributes(
+    client: AsyncClient, db_session: AsyncSession, annotation_with_attrs: str
+):
+    """attribute_tokens=[] で全解除でき、元データは残ること."""
+    url = api_url(f"/api/v1/annotations/{annotation_with_attrs}")
+    assert (await client.patch(url, json={"attribute_tokens": []})).status_code == 200
+    db_session.expunge_all()
+    assert (await client.get(url)).json()["attributes"] == []
+    assert await _base_values(db_session, annotation_with_attrs) == (_VIS_OLD, [_ATTR_OLD])
+
 
 # ── 楽観的ロック ───────────────────────────────────────────────────────────
 

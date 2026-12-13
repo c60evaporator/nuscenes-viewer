@@ -76,13 +76,15 @@ async def apply_attribute_tokens(
     """ann.attributes リレーションを attribute_tokens のリストに置き換える.
 
     attribute_tokens が None の場合は何もしない (= 既存の attributes を維持).
+    通常の代入だと ann が dirty になり, PATCH 後の commit で元データの
+    annotation_attributes まで書き換わるため set_committed_value を使う.
     """
     if attribute_tokens is None:
         return
     result = await db.execute(
         select(Attribute).where(Attribute.token.in_(attribute_tokens))
     )
-    ann.attributes = list(result.scalars().all())
+    set_committed_value(ann, 'attributes', list(result.scalars().all()))
 
 
 async def apply_visibility(
@@ -93,13 +95,14 @@ async def apply_visibility(
     """ann.visibility リレーションを visibility_token に応じて置き換える.
 
     visibility_token が None の場合は何もしない (= 既存の visibility を維持).
+    set_committed_value を使う理由は apply_attribute_tokens と同じ.
     """
     if visibility_token is None:
         return
     result = await db.execute(
         select(Visibility).where(Visibility.token == visibility_token)
     )
-    ann.visibility = result.scalar_one_or_none()
+    set_committed_value(ann, 'visibility', result.scalar_one_or_none())
 
 
 async def synthesize_from_add(

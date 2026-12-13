@@ -115,9 +115,10 @@ flowchart TD
         instance_tracking_input((list of ImageSample))
         instance_tracking_forward[Forward Instance Seg Tracking<br>INSTANCE_SEGMENTATION_TRACKING_2D<br>エージェント）]
         instance_tracking_backward[Backward Instance Seg Tracking<br>INSTANCE_SEGMENTATION_TRACKING_2D<br>エージェント）]
-        tracklet_matching[Tracklet Matching<br/>（IoUマッチングによるtrack_id引き継ぎ）]
         instance_tracking_output((list of<br>InstanceSegmentation2DSequence))
+        tracklet_matching[Tracklet Matching<br/>（時空間IoUマッチングによるtrack_id引き継ぎ）]
         loop_frames_end2[end for]
+        miss_detection_merge[Miss Detection Track Merge<br/>（Mask IoUマッチングによるtrack_id引き継ぎ）]
         loop_cameras_end2[end for]
         manual_point_prompts@{ shape: trap-t, label: "Manual point prompts" }
         multi_frame_instance_masks((Multi frame<br>instance masks))
@@ -131,7 +132,8 @@ flowchart TD
         instance_tracking_backward --> instance_tracking_output
         instance_tracking_output --> tracklet_matching
         tracklet_matching --> loop_frames_end2
-        loop_frames_end2 --> loop_cameras_end2
+        loop_frames_end2 --> miss_detection_merge
+        miss_detection_merge --> loop_cameras_end2
         loop_cameras_end2 --> manual_point_prompts
         manual_point_prompts --> multi_frame_instance_masks
     end
@@ -142,90 +144,170 @@ flowchart TD
     subgraph depth_box_fit_sub["Depth Boxfittingタブ"]
         loop_cameras3@{ shape: notch-pent, label: "for each camera" }
         use_pose_conditioned{Use<br>Pose Cond.？}
+        loop_frames3@{ shape: notch-pent, label: "for each frame window" }
         depth_est_pose_cond["Depth Estimation<br>（Pose Conditioned）"]
-        loop_frames3@{ shape: notch-pent, label: "for each frame" }
-        depth_est["Depth Estimation<br>（単眼）"]
         loop_frames_end3[end for]
+        loop_frames4@{ shape: notch-pent, label: "for each frame" }
+        depth_est["Depth Estimation<br>（単眼）"]
+        loop_frames_end4[end for]
         loop_cameras_end3[end for]
         multi_depth_images((Multi frame<br>depth images))
-        loop_frames4@{ shape: notch-pent, label: "for each frame" }
+        loop_frames5@{ shape: notch-pent, label: "for each frame" }
         pseudo_lidar["Pseudo LiDAR"]
         sky_removal["Sky removal"]
         depth_pointcloud((depth pointcloud))
         loop_cameras3 --> use_pose_conditioned
-        use_pose_conditioned --> |yes| depth_est_pose_cond
-        use_pose_conditioned --> |no| loop_frames3
-        loop_frames3 --> depth_est
-        depth_est --> loop_frames_end3
+        use_pose_conditioned --> |yes| loop_frames3
+        use_pose_conditioned --> |no| loop_frames4
+        loop_frames3 --> depth_est_pose_cond
+        depth_est_pose_cond --> loop_frames_end3
+        loop_frames4 --> depth_est
+        depth_est --> loop_frames_end4
+        loop_frames_end4 --> loop_cameras_end3
         loop_frames_end3 --> loop_cameras_end3
-        depth_est_pose_cond --> loop_cameras_end3
         loop_cameras_end3 --> multi_depth_images
-        multi_depth_images --> loop_frames4
-        loop_frames4 --> pseudo_lidar
+        multi_depth_images --> loop_frames5
+        loop_frames5 --> pseudo_lidar
         pseudo_lidar --> sky_removal
         sky_removal --> depth_pointcloud
         depth_pointcloud --> loop_mask
 
-        loop_frames5@{ shape: notch-pent, label: "for each frame" }
+        loop_frames6@{ shape: notch-pent, label: "for each frame" }
         ground_removal["Ground removal"]
         merge_sweeps["Merge sweeps"]
-        pointcloud((LiDAR pointcloud))
-        loop_frames5 --> ground_removal
+        close_removal["Remove close points"]
+        lidar_pointcloud((LiDAR pointcloud))
+        loop_frames6 --> ground_removal
         ground_removal --> merge_sweeps
-        merge_sweeps --> pointcloud
-        pointcloud --> loop_mask
+        merge_sweeps --> close_removal
+        close_removal --> lidar_pointcloud
+        lidar_pointcloud --> loop_mask
 
-        loop_frames6@{ shape: notch-pent, label: "for each frame" }
+        loop_frames7@{ shape: notch-pent, label: "for each frame" }
         mask_morphology["Mask morphology"]
         instance_masks((Instance masks))
         loop_mask@{ shape: notch-pent, label: "for each mask" }
-        loop_frames6 --> mask_morphology
+        loop_frames7 --> mask_morphology
         mask_morphology --> instance_masks
         instance_masks --> loop_mask
 
         depth_to_mask[Project depth pointcloud to mask<br/>（Depth点群をマスク投影）]
-        depth_outlier_removal[Depth pointcloud outlier remove<br/>（外れ値除去）]
+        depth_outlier_removal[Depth pointcloud outlier remove<br/>（ROR外れ値除去）]
+        depth_dbscan[Depth DBSCAN（最大クラスタ抽出）]
+        depth_lshape_filter[Depth L-shape Filter（L字平面自車側外れ値除去）]
+        depth_distance_filter[Depth Distance Filter（ラベル規定サイズ外外れ値除去）]
         inst_depth_pointcloud((Instance<br>depth pointcloud))
         loop_mask --> depth_to_mask
         depth_to_mask --> depth_outlier_removal
-        depth_outlier_removal --> inst_depth_pointcloud
+        depth_outlier_removal --> depth_dbscan
+        depth_dbscan --> depth_lshape_filter
+        depth_lshape_filter --> depth_distance_filter
+        depth_distance_filter --> inst_depth_pointcloud
 
         lidar_to_mask[Project depth pointcloud to mask<br/>（LiDAR点群をマスク投影）]
-        lidar_outlier_removal[LiDAR outlier remove<br/>（外れ値除去）]
+        lidar_outlier_removal[LiDAR outlier remove<br/>（ROR外れ値除去）]
+        lidar_dbscan[LiDAR DBSCAN（最大クラスタ抽出）]
+        lidar_lshape_filter[LiDAR L-shape Filter（L字平面自車側外れ値除去）]
+        lidar_distance_filter[LiDAR Distance Filter（ラベル規定サイズ外外れ値除去）]
         inst_lidar_pointcloud((Instance<br>LiDAR pointcloud))
         loop_mask --> lidar_to_mask
         lidar_to_mask --> lidar_outlier_removal
-        lidar_outlier_removal --> inst_lidar_pointcloud
+        lidar_outlier_removal --> lidar_dbscan
+        lidar_dbscan --> lidar_lshape_filter
+        lidar_lshape_filter --> lidar_distance_filter
+        lidar_distance_filter --> inst_lidar_pointcloud
 
-        num_lidar_points_threshold{Num LiDAR points<br>> threshold}
+        num_lidar_lower_threshold{Num LiDAR points<br>>= lower threshold}
+        num_lidar_higher_threshold{Num LiDAR points<br>> higher threshold}
+        use_lider_only["Use LiDAR<br>pointcloud only"]
         correct_depth_by_lidar["Correct depth pointcloud by LiDAR"]
         lidar_depth_merge["Merge LiDAR and depth pointcloud"]
         use_depth_only["Use depth<br>pointcloud only"]
-        inter_cam_inst_merge[Inter-cam Instance Merge<br/>（別カメラ同一インスタンス結合）]
-        inst_pointcloud((Merged<br>Instance pointcloud))
-        inst_lidar_pointcloud --> num_lidar_points_threshold
-        num_lidar_points_threshold -->|yes| correct_depth_by_lidar
+        loop_frames_end5[end for]
+        inst_pointcloud((Pointcloud per mask<br>（track_id）))
+        hull_inter_cam_inst_merge[Hull Based Inter-cam Instance Merge<br/>（凸包重なり率で別カメラ同一インスタンス結合）]
+        hull_merged_pointcloud((Merged Instance pointcloud<br>（hull_merged_track_id）))
+        inst_lidar_pointcloud --> num_lidar_lower_threshold
+        num_lidar_lower_threshold -->|yes| num_lidar_higher_threshold
+        num_lidar_higher_threshold --> |no| correct_depth_by_lidar
+        num_lidar_higher_threshold --> |yes| use_lider_only
         inst_depth_pointcloud --> correct_depth_by_lidar
         correct_depth_by_lidar --> lidar_depth_merge
-        num_lidar_points_threshold -->|no| use_depth_only
+        num_lidar_lower_threshold -->|no| use_depth_only
         inst_depth_pointcloud --> use_depth_only
-        lidar_depth_merge --> inter_cam_inst_merge
-        use_depth_only --> inter_cam_inst_merge
-        inter_cam_inst_merge --> inst_pointcloud
+        use_lider_only --> loop_frames_end5
+        lidar_depth_merge --> loop_frames_end5
+        use_depth_only --> loop_frames_end5
+        loop_frames_end5 --> inst_pointcloud
+        inst_pointcloud --> hull_inter_cam_inst_merge
+        hull_inter_cam_inst_merge --> hull_merged_pointcloud
 
-        box_fitting[Box fitting<br/>（点群に3Dバウンディングボックスをフィッティング）]
-        inst_pointcloud --> box_fitting
+        loop_hull_merged_track@{ shape: notch-pent, label: "for each hull_merged_track" }
+        num_points_boxfit_threshold{Num hull_merged_track points<br>>= Min Points to fit Box}
+        box_fitting[Box fitting<br/>（convex_hull_moaで点群に3Dバウンディングボックスをフィッティング）]
+        bottom_est[Bottom Estimation<br/>（ボックス底面推定）]
+        top_est[Top Estimation<br/>（分位点からボックス高さ推定）]
+        orientation_estimation[Orientation Estimation<br/>（物体方向推定）]
+        loop_hull_merged_track_end[end for]
+        loop_frames_end6[end for]
+        local_corrected_boxes((Local Corrected Boxes<br>（hull_merged_track_id）))
+        hull_merged_pointcloud --> loop_hull_merged_track
+        loop_hull_merged_track --> num_points_boxfit_threshold
+        num_points_boxfit_threshold -->|yes| box_fitting
+        box_fitting --> orientation_estimation
+        orientation_estimation --> bottom_est
+        bottom_est --> top_est
+        top_est --> loop_hull_merged_track_end
+        num_points_boxfit_threshold -->|no| not_fit_box
+        not_fit_box --> loop_hull_merged_track_end
+        loop_hull_merged_track_end --> loop_frames_end6
+        loop_frames_end6 --> local_corrected_boxes
 
-        loop_frames_end4[end for]
+        loop_hull_merged_track2@{ shape: notch-pent, label: "for each hull_merged_track" }
+        orientation_correction[Orientation Correction<br/>（トラックの全フレーム考慮方向補正）]
+        loop_hull_merged_track_end2[end for]
+        box_based_intercam_merge[Box Based Inter-cam Merge<br/>（ボックス規定長と方向で別カメラ同一インスタンス結合）]
+        box_merged_boxes((Box Merged Boxes<br>（box_merged_track_id）))
+        local_corrected_boxes --> loop_hull_merged_track2
+        loop_hull_merged_track2 --> orientation_correction
+        orientation_correction --> loop_hull_merged_track_end2
+        loop_hull_merged_track_end2 --> box_based_intercam_merge
+        box_based_intercam_merge --> box_merged_boxes
+
+        loop_box_merged_track@{ shape: notch-pent, label: "for each hull_merged_track" }
+        height_estimation[Height Estimation<br/>（トラックの全フレーム考慮ボックス高さ補正）]
+        width_estimation[Width Estimation<br/>（トラックの全フレーム考慮ボックス幅補正）]
+        length_estimation[Length Estimation<br/>（トラックの全フレーム考慮ボックス長さ補正）]
+        loop_box_merged_track_end[end for]
+        box_merged_boxes --> loop_box_merged_track
+        loop_box_merged_track --> height_estimation
+        height_estimation --> width_estimation
+        width_estimation --> length_estimation
+        length_estimation --> loop_box_merged_track_end
+
+        track_smoother[Track Smoother<br/>（インスタンスの動作予測に基づくボックス中心位置の補正）]
+        global_boxes((Global Boxes<br>（global_track_id）))
+        loop_global_track@{ shape: notch-pent, label: "for each global_track" }
+        global_height_estimation[Global Height Estimation<br/>（トラックの全フレーム考慮ボックス高さ補正）]
+        global_width_estimation[Global Width Estimation<br/>（トラックの全フレーム考慮ボックス幅補正）]
+        global_length_estimation[Global Length Estimation<br/>（トラックの全フレーム考慮ボックス長さ補正）]
+        loop_global_track_end[end for]
+        loop_box_merged_track_end --> track_smoother
+        track_smoother --> global_boxes
+        global_boxes --> loop_global_track
+        loop_global_track --> global_height_estimation
+        global_height_estimation --> global_width_estimation
+        global_width_estimation --> global_length_estimation
+        global_length_estimation --> loop_global_track_end
+
         3d_bbox_prop((3D bounding<br>box proposal))
         manual_3dbox_fix@{ shape: trap-t, label: "Manual 3d bbox fix" }
-        box_fitting --> loop_frames_end4
-        loop_frames_end4 --> 3d_bbox_prop
+        loop_global_track_end --> 3d_bbox_prop
         3d_bbox_prop --> manual_3dbox_fix
     end
     input_images --> loop_cameras3
-    lidars --> loop_frames5
-    multi_frame_instance_masks --> loop_frames6
+    lidars --> loop_frames6
+    multi_frame_instance_masks --> loop_frames7
 
     final_3d_bboxes((Final 3D Bboxes))
     manual_3dbox_fix --> final_3d_bboxes
@@ -237,9 +319,9 @@ flowchart TD
     classDef Manual fill:#b33,color:#fff,stroke:#333;
     classDef Data fill:#292,color:#fff,stroke:#333;
 
-    class 2d_det,classification,whole_image_cls,instance_tracking_forward,instance_tracking_backward,depth_est_pose_cond,depth_est Agent;
-    class input_images,lidars,images,image_sample,2d_det_output,cropped_image_sample,2d_det_result,instance_tracking_input,instance_tracking_output,multi_frame_instance_masks,instance_masks,multi_depth_images,depth_pointcloud,inst_depth_pointcloud,inst_lidar_pointcloud,inst_pointcloud,3d_bbox_prop,final_3d_bboxes Data;
-    class ios_box_merge,tracklet_matching,mask_cam_merge,mask_morphology,pseudo_lidar,sky_removal,depth_to_mask,ground_removal,merge_sweeps,lidar_to_mask,depth_outlier_removal,lidar_outlier_removal,correct_depth_by_lidar,lidar_depth_merge,use_depth_only,inter_cam_inst_merge,box_fitting Process
+    class 2d_det,classification,whole_image_cls,instance_tracking_forward,instance_tracking_backward,depth_est_pose_cond,depth_est,orientation_estimation Agent;
+    class input_images,lidars,images,image_sample,2d_det_output,cropped_image_sample,2d_det_result,instance_tracking_input,instance_tracking_output,multi_frame_instance_masks,instance_masks,multi_depth_images,depth_pointcloud,lidar_pointcloud,inst_depth_pointcloud,inst_lidar_pointcloud,inst_pointcloud,hull_merged_pointcloud,local_corrected_boxes,box_merged_boxes,global_boxes,3d_bbox_prop,final_3d_bboxes Data;
+    class ios_box_merge,tracklet_matching,miss_detection_merge,mask_cam_merge,mask_morphology,pseudo_lidar,sky_removal,depth_to_mask,ground_removal,merge_sweeps,close_removal,lidar_to_mask,depth_outlier_removal,depth_dbscan,depth_lshape_filter,depth_distance_filter,lidar_outlier_removal,lidar_dbscan,lidar_lshape_filter,lidar_distance_filter,correct_depth_by_lidar,use_lider_only,lidar_depth_merge,use_depth_only,hull_inter_cam_inst_merge,box_fitting,bottom_est,top_est,orientation_correction,box_based_intercam_merge,height_estimation,width_estimation,length_estimation,global_height_estimation,track_smoother,global_width_estimation,global_length_estimation Process
     class manual_box_fix,manual_point_prompts,manual_3dbox_fix Manual
 ```
 

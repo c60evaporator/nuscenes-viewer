@@ -84,8 +84,8 @@ export default function AnnotationViewer({
 
   return (
     <Group orientation="horizontal" className="w-full h-full">
-      {/* 左列: カメラ + Map */}
-      <Panel defaultSize={50}>
+      {/* 左列: カメラ + Three.js 3D VIEW */}
+      <Panel defaultSize={60}>
         <Group orientation="vertical" className="h-full">
           {/* 最適カメラ */}
           <Panel defaultSize={50}>
@@ -112,21 +112,24 @@ export default function AnnotationViewer({
 
           <Separator className={H_SEP} />
 
-          {/* 地図（現在サンプルの ego pose） */}
+          {/* Three.js 3D点群表示 */}
           <Panel defaultSize={50}>
-            <div className="w-full h-full relative overflow-hidden">
-              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, background: 'rgba(0,0,0,0.55)', padding: '1px 4px', fontSize: 9, color: '#aaa', pointerEvents: 'none' }}>EGO POSE</div>
-              {location && currentEgoPose ? (
-                <MapCanvas
-                  location={location}
-                  egoPoses={sceneEgoPoses.length > 0 ? sceneEgoPoses : [currentEgoPose]}
-                  currentIndex={sceneEgoPoses.findIndex((p) => p.sample_token === sampleToken)}
-                  showStartEnd={false}
-                  centerPoint={[currentEgoPose.translation[0], currentEgoPose.translation[1]]}
-                  className="w-full h-full"
+            <div className="w-full h-full relative overflow-hidden bg-gray-900">
+              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, background: 'rgba(0,0,0,0.55)', padding: '1px 4px', fontSize: 9, color: '#aaa', pointerEvents: 'none' }}>
+                3D VIEW
+              </div>
+              {lidarBrief ? (
+                <AnnotationThreeView
+                  sampleDataToken={lidarBrief.token}
+                  annotations={sampleAnnotations}
+                  egoPose={currentEgoPose}
+                  lidarCalibSensor={lidarCalibArray}
+                  highlightInstanceToken={instanceToken ?? undefined}
+                  editingInstanceToken={editingInstanceToken}
+                  onBBoxClick={handleBBoxClick}
                 />
               ) : (
-                <Placeholder text="No Map" />
+                <Placeholder text="No LIDAR_TOP" />
               )}
             </div>
           </Panel>
@@ -135,8 +138,8 @@ export default function AnnotationViewer({
 
       <Separator className={V_SEP} />
 
-      {/* 右列: LIDAR + Three.js 3D VIEW */}
-      <Panel defaultSize={50}>
+      {/* 右列: LIDAR + Map */}
+      <Panel defaultSize={40}>
         <Group orientation="vertical" className="h-full">
           {/* LIDAR BEV */}
           <Panel defaultSize={50}>
@@ -161,24 +164,21 @@ export default function AnnotationViewer({
 
           <Separator className={H_SEP} />
 
-          {/* Three.js 3D点群表示 */}
+          {/* 地図（現在サンプルの ego pose） */}
           <Panel defaultSize={50}>
-            <div className="w-full h-full relative overflow-hidden bg-gray-900">
-              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, background: 'rgba(0,0,0,0.55)', padding: '1px 4px', fontSize: 9, color: '#aaa', pointerEvents: 'none' }}>
-                3D VIEW
-              </div>
-              {lidarBrief ? (
-                <AnnotationThreeView
-                  sampleDataToken={lidarBrief.token}
-                  annotations={sampleAnnotations}
-                  egoPose={currentEgoPose}
-                  lidarCalibSensor={lidarCalibArray}
-                  highlightInstanceToken={instanceToken ?? undefined}
-                  editingInstanceToken={editingInstanceToken}
-                  onBBoxClick={handleBBoxClick}
+            <div className="w-full h-full relative overflow-hidden">
+              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, background: 'rgba(0,0,0,0.55)', padding: '1px 4px', fontSize: 9, color: '#aaa', pointerEvents: 'none' }}>EGO POSE</div>
+              {currentEgoPose ? (
+                <MapCanvas
+                  location={location}
+                  egoPoses={sceneEgoPoses.length > 0 ? sceneEgoPoses : [currentEgoPose]}
+                  currentIndex={sceneEgoPoses.findIndex((p) => p.sample_token === sampleToken)}
+                  showStartEnd={false}
+                  centerPoint={[currentEgoPose.translation[0], currentEgoPose.translation[1]]}
+                  className="w-full h-full"
                 />
               ) : (
-                <Placeholder text="No LIDAR_TOP" />
+                <Placeholder text="No Map" />
               )}
             </div>
           </Panel>

@@ -28,7 +28,7 @@ class AnnotationRepository:
         self.db = db
 
     async def get_all(
-        self, limit: int, offset: int
+        self, dataset_id: str, limit: int, offset: int
     ) -> tuple[int, list[SampleAnnotation]]:
         """SampleAnnotation 全件をマージ済みで返す.
 
@@ -36,9 +36,14 @@ class AnnotationRepository:
         を1つの仮想リストとみなし、その全体に対して limit/offset でページングする。
         新規追加分を先頭に置くことで、limit を超過させずに常に一覧へ反映させる。
         total は (元 - 削除) + 追加.
+
+        base（sample_annotations）と edits（annotation_edits）の**両方**を dataset_id で
+        絞る。片方だけだと他データセットの delete / add 差分が混入し、total と items がずれる。
         """
         # 全 edits を取得
-        edits_result = await self.db.execute(select(AnnotationEdit))
+        edits_result = await self.db.execute(
+            select(AnnotationEdit).where(AnnotationEdit.dataset_id == dataset_id)
+        )
         edits = list(edits_result.scalars().all())
 
         delete_set   = {e.base_token for e in edits if e.edit_type == 'delete' and e.base_token}
@@ -51,6 +56,7 @@ class AnnotationRepository:
         # total: 元 - 削除 + 追加
         original_total = (await self.db.execute(
             select(func.count()).select_from(SampleAnnotation)
+            .where(SampleAnnotation.dataset_id == dataset_id)
         )).scalar_one()
         visible_base_count = original_total - len(delete_set)
         total = visible_base_count + len(adds)
@@ -63,7 +69,7 @@ class AnnotationRepository:
         base_limit  = limit - len(adds_page)
         base_anns: list[SampleAnnotation] = []
         if base_limit > 0:
-            q = _base_query()
+            q = _base_query().where(SampleAnnotation.dataset_id == dataset_id)
             if delete_set:
                 q = q.where(SampleAnnotation.token.notin_(delete_set))
             result = await self.db.execute(
@@ -75,7 +81,7 @@ class AnnotationRepository:
         merged = await merge_annotations(self.db, base_anns, modify_edits + adds_page)
         return total, merged
 
-    async def get_by_token(self, token: str) -> SampleAnnotation | None:
+    async def get_by_token(self, token: str, dataset_id: str) -> SampleAnnotation | None:
         """token に対応する SampleAnnotation をマージ済みで返す.
 
         token が:
@@ -84,13 +90,19 @@ class AnnotationRepository:
         """
         # まず既存 SampleAnnotation を探す
         result = await self.db.execute(
-            _base_query().where(SampleAnnotation.token == token)
+            _base_query().where(
+                SampleAnnotation.token == token,
+                SampleAnnotation.dataset_id == dataset_id,
+            )
         )
         base_ann = result.scalar_one_or_none()
         if base_ann is not None:
             # 関連する edits を取得
             edits_result = await self.db.execute(
-                select(AnnotationEdit).where(AnnotationEdit.base_token == token)
+                select(AnnotationEdit).where(
+                    AnnotationEdit.base_token == token,
+                    AnnotationEdit.dataset_id == dataset_id,
+                )
             )
             edits = list(edits_result.scalars().all())
 
@@ -111,6 +123,7 @@ class AnnotationRepository:
         add_result = await self.db.execute(
             select(AnnotationEdit).where(
                 AnnotationEdit.token == token,
+                AnnotationEdit.dataset_id == dataset_id,
                 AnnotationEdit.edit_type == 'add',
             )
         )
@@ -118,44 +131,66 @@ class AnnotationRepository:
         if add_edit is None:
             return None
         return await synthesize_from_add(self.db, add_edit)
-    
-    async def get_raw_by_token(self, token: str) -> SampleAnnotation | None:
+
+    async def get_raw_by_token(
+        self, token: str, dataset_id: str
+    ) -> SampleAnnotation | None:
         """マージ処理を含めずに, sample_annotations テーブルから直接 token で取得.
 
         編集機能側 (DELETE / POST) で base となる元データの存在確認に使う.
         get_by_token はマージ済みデータを返すので, この用途には使えない (delete edit があると None になるため).
         """
         result = await self.db.execute(
-            select(SampleAnnotation).where(SampleAnnotation.token == token)
+            select(SampleAnnotation).where(
+                SampleAnnotation.token == token,
+                SampleAnnotation.dataset_id == dataset_id,
+            )
         )
         return result.scalar_one_or_none()
 
-    async def get_by_sample(self, sample_token: str) -> list[SampleAnnotation]:
+    async def get_by_sample(
+        self, sample_token: str, dataset_id: str
+    ) -> list[SampleAnnotation]:
         """sample に紐づく全 annotations をマージ済みで返す."""
         result = await self.db.execute(
-            _base_query().where(SampleAnnotation.sample_token == sample_token)
+            _base_query().where(
+                SampleAnnotation.sample_token == sample_token,
+                SampleAnnotation.dataset_id == dataset_id,
+            )
         )
         base_anns = list(result.scalars().all())
 
         edits_result = await self.db.execute(
-            select(AnnotationEdit).where(AnnotationEdit.sample_token == sample_token)
+            select(AnnotationEdit).where(
+                AnnotationEdit.sample_token == sample_token,
+                AnnotationEdit.dataset_id == dataset_id,
+            )
         )
         edits = list(edits_result.scalars().all())
 
         return await merge_annotations(self.db, base_anns, edits)
 
-    async def get_by_instance(self, instance_token: str) -> list[SampleAnnotation]:
+    async def get_by_instance(
+        self, instance_token: str, dataset_id: str
+    ) -> list[SampleAnnotation]:
         """instance に紐づく全 annotations をマージ済みで返す (Sample.timestamp 昇順)."""
+        # 起点は SampleAnnotation（JOIN 先の samples には dataset 条件を付けない）
         result = await self.db.execute(
             _base_query()
             .join(Sample, SampleAnnotation.sample_token == Sample.token)
-            .where(SampleAnnotation.instance_token == instance_token)
+            .where(
+                SampleAnnotation.instance_token == instance_token,
+                SampleAnnotation.dataset_id == dataset_id,
+            )
             .order_by(Sample.timestamp)
         )
         base_anns = list(result.scalars().all())
 
         edits_result = await self.db.execute(
-            select(AnnotationEdit).where(AnnotationEdit.instance_token == instance_token)
+            select(AnnotationEdit).where(
+                AnnotationEdit.instance_token == instance_token,
+                AnnotationEdit.dataset_id == dataset_id,
+            )
         )
         edits = list(edits_result.scalars().all())
 
@@ -165,7 +200,7 @@ class AnnotationRepository:
         return merged
 
     async def get_by_instance_and_sample(
-        self, instance_token: str, sample_token: str
+        self, instance_token: str, sample_token: str, dataset_id: str
     ) -> SampleAnnotation | None:
         """特定 Sample での Instance の Annotation を 1 件取得 (マージ済み)."""
         # base
@@ -173,6 +208,7 @@ class AnnotationRepository:
             _base_query().where(
                 SampleAnnotation.instance_token == instance_token,
                 SampleAnnotation.sample_token == sample_token,
+                SampleAnnotation.dataset_id == dataset_id,
             )
         )
         base_ann = result.scalar_one_or_none()
@@ -182,6 +218,7 @@ class AnnotationRepository:
             select(AnnotationEdit).where(
                 AnnotationEdit.instance_token == instance_token,
                 AnnotationEdit.sample_token == sample_token,
+                AnnotationEdit.dataset_id == dataset_id,
             )
         )
         edits = list(edits_result.scalars().all())
@@ -207,6 +244,7 @@ class AnnotationRepository:
 
     async def get_all_instances(
         self,
+        dataset_id: str,
         limit: int,
         offset: int,
         scene_token: str | None = None,
@@ -219,19 +257,24 @@ class AnnotationRepository:
         > scene_token指定時: annotationが0個のinstanceは出力対象外 (孤立instanceの除外)
         > scene_token非指定時: annotationが0個のinstanceも出力対象 (全instanceの出力)
         """
-        # 既存 Instance クエリ
+        # 既存 Instance クエリ（起点は Instance。JOIN 先の categories には条件を付けない）
         q = (
             select(Instance)
             .join(Category, Category.token == Instance.category_token)
             .options(selectinload(Instance.category))
+            .where(Instance.dataset_id == dataset_id)
             .order_by(Category.name, Instance.token)
         )
 
         if scene_token is not None:
+            # 起点は SampleAnnotation（そこから辿る samples も同一 dataset に限定される）
             scene_inst_subq = (
                 select(SampleAnnotation.instance_token)
                 .join(Sample, Sample.token == SampleAnnotation.sample_token)
-                .where(Sample.scene_token == scene_token)
+                .where(
+                    Sample.scene_token == scene_token,
+                    SampleAnnotation.dataset_id == dataset_id,
+                )
                 .distinct()
             )
             q = q.where(Instance.token.in_(scene_inst_subq))
@@ -244,7 +287,7 @@ class AnnotationRepository:
         existing_instances = list(existing_result.scalars().all())
 
         # InstanceEdit を取得 (フィルタ適用)
-        ie_q = select(InstanceEdit)
+        ie_q = select(InstanceEdit).where(InstanceEdit.dataset_id == dataset_id)
         ie_result = await self.db.execute(ie_q)
         ie_list = list(ie_result.scalars().all())
 
@@ -260,12 +303,14 @@ class AnnotationRepository:
             if category_name is not None and category_name.lower() not in category.name.lower():
                 continue
             if scene_token is not None:
+                # 起点は AnnotationEdit（JOIN 先の samples には条件を付けない）
                 has_in_scene = await self.db.execute(
                     select(func.count())
                     .select_from(AnnotationEdit)
                     .join(Sample, Sample.token == AnnotationEdit.sample_token)
                     .where(
                         AnnotationEdit.instance_token == ie.token,
+                        AnnotationEdit.dataset_id == dataset_id,
                         Sample.scene_token == scene_token,
                     )
                 )
@@ -296,20 +341,23 @@ class AnnotationRepository:
 
         return total, paged
 
-    async def get_instance_by_token(self, token: str) -> Instance | None:
+    async def get_instance_by_token(self, token: str, dataset_id: str) -> Instance | None:
         """1件の Instance または InstanceEdit を動的計算した stats 込みで返す."""
         # 既存 Instance
         result = await self.db.execute(
             select(Instance)
             .options(selectinload(Instance.category))
-            .where(Instance.token == token)
+            .where(Instance.token == token, Instance.dataset_id == dataset_id)
         )
         inst = result.scalar_one_or_none()
 
         if inst is None:
             # InstanceEdit を探す
             ie_result = await self.db.execute(
-                select(InstanceEdit).where(InstanceEdit.token == token)
+                select(InstanceEdit).where(
+                    InstanceEdit.token == token,
+                    InstanceEdit.dataset_id == dataset_id,
+                )
             )
             ie = ie_result.scalar_one_or_none()
             if ie is None:
@@ -336,23 +384,37 @@ class AnnotationRepository:
         inst.last_annotation_token = last
         return inst
 
-    async def get_all_categories(self) -> list[Category]:
-        result = await self.db.execute(select(Category).order_by(Category.name))
+    async def get_all_categories(self, dataset_id: str) -> list[Category]:
+        result = await self.db.execute(
+            select(Category)
+            .where(Category.dataset_id == dataset_id)
+            .order_by(Category.name)
+        )
         return list(result.scalars().all())
 
-    async def get_all_visibilities(self) -> list[Visibility]:
-        result = await self.db.execute(select(Visibility).order_by(Visibility.token))
+    async def get_all_visibilities(self, dataset_id: str) -> list[Visibility]:
+        result = await self.db.execute(
+            select(Visibility)
+            .where(Visibility.dataset_id == dataset_id)
+            .order_by(Visibility.token)
+        )
         return list(result.scalars().all())
 
-    async def get_all_attributes(self) -> list[Attribute]:
-        result = await self.db.execute(select(Attribute).order_by(Attribute.name))
+    async def get_all_attributes(self, dataset_id: str) -> list[Attribute]:
+        result = await self.db.execute(
+            select(Attribute)
+            .where(Attribute.dataset_id == dataset_id)
+            .order_by(Attribute.name)
+        )
         return list(result.scalars().all())
 
     async def update(
-        self, token: str, data: AnnotationUpdate
+        self, token: str, data: AnnotationUpdate, dataset_id: str
     ) -> SampleAnnotation | None:
         """
         SampleAnnotation を直接更新せず, annotation_edits に modify レコードを作成/更新する.
+
+        dataset_id は呼び出し元 (エンドポイント) が解決して渡す.
 
         既存 SampleAnnotation の場合: annotation_edits('modify') を作成/更新
         AnnotationEdit('add') の場合: そのレコード自体を直接更新
@@ -364,21 +426,25 @@ class AnnotationRepository:
         """
         # まず既存 SampleAnnotation を`annotations`テーブルから探す
         base_result = await self.db.execute(
-            _base_query().where(SampleAnnotation.token == token)
+            _base_query().where(
+                SampleAnnotation.token == token,
+                SampleAnnotation.dataset_id == dataset_id,
+            )
         )
         base_ann = base_result.scalar_one_or_none()
         # 編集結果保存テーブル`annotation_edits`操作用のリポジトリを用意
         edit_repo = AnnotationEditRepository(self.db)
-        
+
         # ── ケース 1: 既存 SampleAnnotation が存在する場合 (modify edit 経由) ──
         if base_ann is not None:
-            edit = await edit_repo.get_modify_by_base(token)
+            edit = await edit_repo.get_modify_by_base(token, dataset_id)
 
             if edit is None:
                 edit = await edit_repo.create_modify(
                     base_token=token,
                     sample_token=base_ann.sample_token,
                     instance_token=base_ann.instance_token,
+                    dataset_id=dataset_id,
                     translation=data.translation,
                     rotation=data.rotation,
                     size=data.size,
@@ -411,7 +477,7 @@ class AnnotationRepository:
             return base_ann
 
         # ── ケース 2: AnnotationEdit('add') の場合 (直接更新) ──
-        add_edit = await edit_repo.get_add_by_token(token)
+        add_edit = await edit_repo.get_add_by_token(token, dataset_id)
         if add_edit is None:
             return None   # SampleAnnotation も add edit も無い → 404
 

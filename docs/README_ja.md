@@ -61,26 +61,40 @@ git clone https://github.com/c60evaporator/nuscenes-viewer.git
 
 ### 2. nuScenesデータの配置
 
-以下のフォルダ構成で、nuScenesデータセットを設置するかシンボリックリンクを貼ってください。
+データセットを**まとめて置くディレクトリ**を `.env` の `HOST_DATA_ROOT` に指定してください。
+このディレクトリがコンテナ内の `/data` にマウントされ、各データセットはその直下の
+サブディレクトリに置きます。
 （nuScenesデータセットのダウンロード方法は、[こちらを参照してください](nuscenes_download_ja.md)）。
 
 ```
-root/
-├── backend
-:
-└── data
-    ├─ .gitkeep
-    └─ nuscenes <- ここにnuScenesデータセットを置くかシンボリックリンクを貼ってください
-        ├─ v1.0-mini
-        ├─ v1.0-trainval (optional)
-        ├─ samples
-        ├─ sweeps
-        └─ maps
-            :
-            └─ expansion <- Map expansion
+$HOST_DATA_ROOT/            <- コンテナ内の /data にマウントされる
+├─ nuscenes/                <- データセットルート1（--dataset-root nuscenes）
+│   ├─ v1.0-mini
+│   ├─ v1.0-trainval (optional)
+│   ├─ samples
+│   ├─ sweeps
+│   └─ maps
+│       ├─ xxxxxxxx.png     <- basemap 画像
+│       └─ expansion        <- Map expansion
+├─ tractor/                 <- データセットルート2（--dataset-root tractor）
+│   └─ (同じ構成)
+└─ maps1/                   <- データセットから独立したマップ置き場（--map-set-root maps1）
+    └─ maps
+        ├─ xxxxxxxx.png
+        └─ expansion
 ```
 
-上記以外にnuScenesデータセットを置いた場合も、`.env`内の`NUSCENES_DATAROOT`をデフォルトの`./data/nuscenes`から変更することで読込できます。
+各データセットルートは **`/data` からの相対パス**（例: `nuscenes`）で参照します。
+この値が `datasets.dataroot` / `map_sets.dataroot` に保存され、インポートスクリプトには
+`--dataset-root` / `--map-set-root` で渡します。
+
+独立したマップ置き場も、ルート直下に `maps/` と `maps/expansion/` を持つ nuScenes 準拠の
+構造を保ってください。この規約により、独立マップフォルダを丸ごとデータセットルートに
+コピーするだけでデータセット内蔵マップとして機能します。
+
+> `HOST_DATA_ROOT` はリポジトリ外の絶対パスでも構いません（大容量データではむしろ推奨）。
+> **マウントしたディレクトリの内側にあるシンボリックリンクはコンテナ内で解決されない**ため、
+> `./data` からリンクを貼るのではなく `HOST_DATA_ROOT` に実体のパスを直接指定してください。
 
 ### 3. 環境変数の設定
 
@@ -103,10 +117,11 @@ cp .env.example .env
 | `POSTGRES_DB` | PostGISのデータベース名 | `nusc_viewer` |
 | `PGADMIN_EMAIL` | pgAdminログイン用のemail (dev only) | `pgadmin@sample.com` |
 | `PGADMIN_PASSWORD` | pgAdminログイン用のpassword (dev only) | **変更してください** |
-| `NUSCENES_DATAROOT` | Path to the nuScenes dataset on the host | `./data/nuscenes` |
+| `HOST_DATA_ROOT` | データセット群を置いたホスト側ディレクトリ（`/data` にマウントされる） | `./data` |
 
-> `APP_ENV`が`production`のとき、`NUSCENES_DATAROOT`は絶対パスを指定してください
-> AWSデプロイ時は`NUSCENES_DATAROOT`は不要です
+> `APP_ENV`が`production`のとき、`HOST_DATA_ROOT`は絶対パスを指定してください
+> コンテナ内のパスは常に `/data`（`DATA_ROOT`）で、変わるのはホスト側だけです
+> AWSデプロイ時は`HOST_DATA_ROOT`は不要です
 > `APP_ENV`が`production`のとき、`PGADMIN_*`は使用されません
 
 ### 4. 起動
@@ -144,20 +159,65 @@ make migrate
 
 ### 6. nuScenesデータセットのインポート
 
-nuSceneデータセットのメタデータを実際にDBに読み込みます。例えばminiデータセットを使用する場合、以下コマンドを実行して本体とMap expansionのメタデータをインポートします
+nuSceneデータセットのメタデータを実際にDBに読み込みます。Mapアノテーションがある場合は本体の先にインポートし、Mapアノテーションがない場合は本体を単独でインポートします
+
+#### Mapアノテーションがある場合
+
+nuScenes map expansion形式のMapアノテーションがある場合、こちらを先にインポートしたのち、データセット本体をインポートします。
 
 ```bash
-# Import Mini dataset
-docker compose exec api python scripts/import_nuscenes.py --dataset-version v1.0-mini
+# Import map annotation (map expansion)
+docker compose exec api python scripts/import_nuscenes_map.py \
+  --map-set-root <map-root> \
+  --map-set-name <map-annotation-name>
+# Import dataset
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-root nuscenes \
+  --dataset-name <dataset-name> \
+  --dataset-version <version-folder-name> \
+  --map-set-name <map-annotation-name>
+```
+
+`-dataset-version`引数はメタデータ（`scene.json`等）の格納されているフォルダ名と一致する必要があります
+
+例：nuScenes公式のMiniデータセットのインポート
+
+```bash
 # Import Map expansion
-docker compose exec api python scripts/import_nuscenes_map.py
+docker compose exec api python scripts/import_nuscenes_map.py \
+  --map-set-root nuscenes \
+  --map-set-name nuscenes-map-v1.3
+# Import Mini dataset
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-root nuscenes \
+  --dataset-name nuscenes-mini \
+  --dataset-version v1.0-mini \
+  --map-set-name nuscenes-map-v1.3
 ```
 
-Trainvalデータセットを使用したい場合は、2つめのコマンドを以下のように変更してください（Trainvalデータセットはサイズが大きいため、数十分かかることもあります）。
+Trainvalデータセットを使用したい場合は、以下のように変更してください（Trainvalデータセットはサイズが大きいため、数十分かかることもあります）。
 
 ```bash
-docker compose exec api python scripts/import_nuscenes.py --dataset-version v1.0-trainval
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-root nuscenes \
+  --dataset-name nuscenes-trainval \
+  --dataset-version v1.0-trainval \
+  --map-set-name nuscenes-map-v1.3
 ```
+
+#### Mapアノテーションがない場合
+
+Mapアノテーションがない場合は`--map-set-name`引数を指定せず、本体を単独でインポートします。
+
+```bash
+# Import dataset
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-root nuscenes \
+  --dataset-name <dataset-name> \
+  --dataset-version <version-folder-name>
+```
+
+### 7. アプリを開く
 
 これでアプリのセットアップは完了です。ローカルでサーバーを立ち上げた場合、Chromeブラウザで`http://localhost:3000`アドレスを開くことでアプリにアクセスできます。
 
@@ -324,10 +384,51 @@ docker compose down -v
 make dev
 # Migration
 make migrate
-# Import Mini dataset (データセット名を適宜`v1.0-trainval`等に変えてください)
-docker compose exec api python scripts/import_nuscenes.py --dataset-version v1.0-mini
 # Import Map expansion
-docker compose exec api python scripts/import_nuscenes_map.py
+docker compose exec api python scripts/import_nuscenes_map.py \
+  --map-set-root nuscenes \
+  --map-set-name nuscenes-map-v1.3
+# Import Mini dataset (データセット名を適宜`v1.0-trainval`等に変えてください)
+docker compose exec api python scripts/import_nuscenes.py \
+  --dataset-root nuscenes \
+  --dataset-name nuscenes-mini \
+  --dataset-version v1.0-mini \
+  --map-set-name nuscenes-map-v1.3
+```
+
+#### Mapアノテーション単独のインポート
+
+Mapアノテーション（nuScenes map expansion形式）をデータセット本体なしで単独でインポートすることもできます
+
+```bash
+docker compose exec api python scripts/import_nuscenes_map.py \
+  --map-set-root <map-root> \
+  --map-set-name <map-annotation-name>
+```
+
+#### 既存データセットとMapアノテーションの紐付け
+
+既存のデータセット本体とMapアノテーションを紐づける際には、`scripts/import_nuscenes_map.py`を使用します。
+
+```bash
+docker compose exec api python scripts/link_map_set.py \
+  --dataset-name <dataset-name> \
+  --map-set-name <map-annotation-name>
+```
+
+既にデータセット本体と紐づけられているMapアノテーションが存在する場合、`--force`オプションを指定することで強制的に新たなMapに紐付けを変更できます。
+
+```bash
+docker compose exec api python scripts/link_map_set.py \
+  --dataset-name <dataset-name> \
+  --map-set-name <map-annotation-name> \
+  --force
+```
+
+データセット本体とMapアノテーションの紐付けを解除するときは、`--detach`オプションを使用します。
+
+```bash
+python scripts/link_map_set.py --dataset-name <dataset-name> --detach
 ```
 
 ## ロードマップ

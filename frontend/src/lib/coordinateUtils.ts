@@ -2,7 +2,13 @@
  * 座標変換ユーティリティ
  * nuScenes グローバル座標系（ENU）を基準とする
  * quaternion: [w, x, y, z] 形式
+ *
+ * マップ依存の値（canvas_edge / GPS 原点）はハードコードせず、
+ * GET /maps 由来の MapMeta を引数で受け取る。MapMeta が無い（マップ未紐付け /
+ * この location のマップが未登録）場合は各関数が null を返し、
+ * 描画側は makeMapProjection のフィット投影にフォールバックする。
  */
+import type { MapMeta } from '@/types/map'
 
 // ── 内部ヘルパー ──────────────────────────────────────────────────────────────
 
@@ -113,15 +119,14 @@ const NEAR_PLANE = 0.1  // カメラニアプレーン（メートル）
 
 // ── 公開 API ─────────────────────────────────────────────────────────────────
 
-export const NUSCENES_MAP_META: Record<string, {
-  canvasEdge: [number, number]
-  resolution: number             // m/px（固定 0.1）
-}> = {
-  'boston-seaport':           { canvasEdge: [2979.5, 2118.1], resolution: 0.1 },
-  'singapore-onenorth':       { canvasEdge: [1585.6, 2025.0], resolution: 0.1 },
-  'singapore-hollandvillage': { canvasEdge: [2808.3, 2922.9], resolution: 0.1 },
-  'singapore-queenstown':     { canvasEdge: [3228.6, 3687.1], resolution: 0.1 },
-}
+/**
+ * basemap PNG の解像度 [m/px]。
+ *
+ * nuScenes 固有の値ではなく **basemap PNG 側の仕様**（1px = 0.1m でラスタライズ
+ * されている）。MapMeta には解像度が含まれないため、その既定値としてここに置く。
+ * 別解像度の basemap を扱うようになったら MapMeta に解像度を追加すること。
+ */
+export const BASEMAP_RESOLUTION_M_PER_PX = 0.1
 
 /**
  * グローバル3D座標をカメラの2Dピクセル座標に投影する（ピンホールカメラモデル）
@@ -171,7 +176,7 @@ export function project3DTo2D(
  * グローバル座標（ENU）をマップ表示画像のピクセル座標に変換する
  *
  * @param translation  自車グローバル座標 [x, y, z]（z は無視）
- * @param location     マップロケーション名（'singapore-onenorth' 等）
+ * @param meta         対象ロケーションの MapMeta（GET /maps 由来）
  * @param displaySize  表示画像サイズ [width_px, height_px]
  * @returns            表示画像上のピクセル座標 [px, py]
  *
@@ -181,13 +186,12 @@ export function project3DTo2D(
  */
 export function egoPoseToPixel(
   translation: number[],
-  location:    string,
+  meta:        MapMeta | null,
   displaySize: [number, number],
 ): [number, number] {
-  const meta = NUSCENES_MAP_META[location]
   if (!meta) return [0, 0]
 
-  const [canvasW, canvasH] = meta.canvasEdge
+  const [canvasW, canvasH] = meta.canvas_edge
   const [dispW, dispH]     = displaySize
 
   const px =  (translation[0] / canvasW) * dispW
@@ -197,58 +201,76 @@ export function egoPoseToPixel(
 }
 
 /**
+ * ego pose（グローバルメートル座標）→ 表示ピクセル座標の変換関数。
+ * basemap の有無で変換方法が変わるため、描画側は具体的な式ではなくこの型を受け取る。
+ */
+export type MapProjection = (
+  translation: number[],
+  displaySize: [number, number],
+) => [number, number]
+
+/**
+ * 表示に使う投影を作る。
+ *
+ * - MapMeta がある場合（basemap が使える）: egoPoseToPixel（従来どおり）
+ * - MapMeta が無い場合（マップ未紐付け / この location のマップが未登録）:
+ *   与えられた ego pose 群の範囲をパディング付きで表示領域にフィットさせる
+ *
+ * @param meta         対象ロケーションの MapMeta。null ならフィット投影になる
+ * @param fitPoints    フィット投影の基準にする座標群（[x, y, z][]）
+ * @param paddingPx    フィット時の余白（px）
+ */
+export function makeMapProjection(
+  meta:      MapMeta | null,
+  fitPoints: number[][],
+  paddingPx: number = 24,
+): MapProjection {
+  if (meta) {
+    return (translation, displaySize) => egoPoseToPixel(translation, meta, displaySize)
+  }
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  for (const p of fitPoints) {
+    if (p[0] < minX) minX = p[0]
+    if (p[0] > maxX) maxX = p[0]
+    if (p[1] < minY) minY = p[1]
+    if (p[1] > maxY) maxY = p[1]
+  }
+  if (!isFinite(minX)) { minX = 0; maxX = 1; minY = 0; maxY = 1 }
+  const rangeX = (maxX - minX) || 1
+  const rangeY = (maxY - minY) || 1
+
+  return (translation, [dispW, dispH]) => {
+    const pad   = Math.min(paddingPx, dispW / 4, dispH / 4)
+    const scale = Math.min((dispW - pad * 2) / rangeX, (dispH - pad * 2) / rangeY)
+    const offX  = (dispW - rangeX * scale) / 2
+    const offY  = (dispH - rangeY * scale) / 2
+    return [
+      offX + (translation[0] - minX) * scale,
+      // NuScenes のマップ座標系は左下原点（ENU）のため Y 軸を反転する
+      dispH - offY - (translation[1] - minY) * scale,
+    ]
+  }
+}
+
+/**
  * グローバルメートル座標 → マップ元画像ピクセル座標
  * devkit の MapMask.to_pixel_coords() と同じ変換
  *   px =  x / resolution
  *   py = -y / resolution + canvasH_px
  */
 export function globalToMapPixel(
-  x:        number,
-  y:        number,
-  location: string,
+  x:    number,
+  y:    number,
+  meta: MapMeta | null,
 ): [number, number] | null {
-  const meta = NUSCENES_MAP_META[location]
   if (!meta) return null
-  const { canvasEdge, resolution } = meta
-  const canvasH_px = canvasEdge[1] / resolution
+  const resolution = BASEMAP_RESOLUTION_M_PER_PX
+  const canvasH_px = meta.canvas_edge[1] / resolution
   return [
     x / resolution,
     -y / resolution + canvasH_px,
   ]
-}
-
-/**
- * BEV 表示範囲に対応する basemap の切り出し領域を計算する
- *
- * @param egoPose        自車グローバル座標 [x, y, z]
- * @param bevRangeMeters BEV 表示の半径（メートル）
- * @param location       マップロケーション名
- * @param bitmapSize     basemap 画像サイズ [width, height]
- * @returns              切り出し領域 {sx, sy, sw, sh}、ロケーション不明なら null
- */
-export function calcBasemapCrop(
-  egoPose:        number[],
-  bevRangeMeters: number,
-  location:       string,
-  bitmapSize:     [number, number],
-): { sx: number; sy: number; sw: number; sh: number } | null {
-  const meta = NUSCENES_MAP_META[location]
-  if (!meta) return null
-
-  const [canvasW, canvasH] = meta.canvasEdge
-  const [bmpW, bmpH]       = bitmapSize
-
-  const [cx, cy] = egoPoseToPixel(egoPose, location, bitmapSize)
-
-  const rangeX = bevRangeMeters * (bmpW / canvasW)
-  const rangeY = bevRangeMeters * (bmpH / canvasH)
-
-  return {
-    sx: Math.round(cx - rangeX),
-    sy: Math.round(cy - rangeY),
-    sw: Math.round(rangeX * 2),
-    sh: Math.round(rangeY * 2),
-  }
 }
 
 /**
@@ -291,12 +313,10 @@ export function bboxCornersToGlobal(
   })
 }
 
-// 各マップのGPS原点（backend/config/settings.yml と同じ値）
-const MAP_ORIGINS: Record<string, [number, number]> = {
-  'boston-seaport':           [42.336849169438615, -71.05785369873047],
-  'singapore-onenorth':       [1.2882100888758645,  103.78475189208984],
-  'singapore-hollandvillage': [1.2993652317780957,  103.78252056121826],
-  'singapore-queenstown':     [1.2782562240223188,  103.76741409301758],
+/** MapMeta から GPS 原点 [lat, lon] を取り出す（未登録 location では null） */
+function mapOrigin(meta: MapMeta | null): [number, number] | null {
+  if (!meta || meta.origin_lat === null || meta.origin_lon === null) return null
+  return [meta.origin_lat, meta.origin_lon]
 }
 
 /**
@@ -305,11 +325,11 @@ const MAP_ORIGINS: Record<string, [number, number]> = {
  * @returns [longitude, latitude]（GeoJSON 順）
  */
 export function localToWgs84(
-  x:        number,
-  y:        number,
-  location: string,
+  x:    number,
+  y:    number,
+  meta: MapMeta | null,
 ): [number, number] | null {
-  const origin = MAP_ORIGINS[location]
+  const origin = mapOrigin(meta)
   if (!origin) return null
   const [lat0, lon0] = origin
   const lat = lat0 + y / 111320.0
@@ -323,14 +343,13 @@ export function localToWgs84(
  * @returns [west, south, east, north]
  */
 export function getBasemapBounds(
-  location: string,
+  meta: MapMeta | null,
 ): [number, number, number, number] | null {
-  const meta = NUSCENES_MAP_META[location]
   if (!meta) return null
 
-  const [canvasW, canvasH] = meta.canvasEdge
-  const sw = localToWgs84(0,       0,       location)  // 南西（左下）
-  const ne = localToWgs84(canvasW, canvasH, location)  // 北東（右上）
+  const [canvasW, canvasH] = meta.canvas_edge
+  const sw = localToWgs84(0,       0,       meta)  // 南西（左下）
+  const ne = localToWgs84(canvasW, canvasH, meta)  // 北東（右上）
   if (!sw || !ne) return null
 
   return [sw[0], sw[1], ne[0], ne[1]]
@@ -380,11 +399,11 @@ export function eulerDegToQuaternion(yaw: number, pitch: number, roll: number): 
  * @returns [x, y]（ローカルメートル座標）
  */
 export function wgs84ToLocal(
-  lon:      number,
-  lat:      number,
-  location: string,
+  lon:  number,
+  lat:  number,
+  meta: MapMeta | null,
 ): [number, number] | null {
-  const origin = MAP_ORIGINS[location]
+  const origin = mapOrigin(meta)
   if (!origin) return null
   const [lat0, lon0] = origin
   const y = (lat - lat0) * 111320.0
@@ -401,10 +420,10 @@ export function wgs84ToLocal(
  * 以下の場合は null を返す（ポリゴン・ライン全体をスキップ）:
  *   - いずれかの点がカメラ後方（z < near_plane）
  *   - 変換後の全点が画像外
- *   - 未対応ロケーション
+ *   - MapMeta が無い / GPS 原点が未登録のロケーション
  *
  * @param coords      GeoJSON 座標列 [[lon, lat], ...] (WGS84)
- * @param location    マップロケーション名 ('boston-seaport' 等)
+ * @param meta        対象ロケーションの MapMeta（GET /maps 由来。null なら null を返す）
  * @param egoPose     自車位置・姿勢 { translation: [x,y,z], rotation: [w,x,y,z] }
  * @param calibSensor カメラのキャリブレーション { translation: [x,y,z], rotation: [w,x,y,z] }
  * @param intrinsic   カメラ内部パラメータ 3×3 行列
@@ -413,7 +432,7 @@ export function wgs84ToLocal(
  */
 export function projectMapCoordsToCamera(
   coords:          [number, number][],
-  location:        string,
+  meta:            MapMeta | null,
   egoPose:         { translation: number[]; rotation: number[] },
   calibSensor:     { translation: number[]; rotation: number[] },
   intrinsic:       number[][],
@@ -421,8 +440,8 @@ export function projectMapCoordsToCamera(
   maxDistanceM?:   number,
   isPolygonRing?:  boolean,
 ): [number, number][] | null {
-  // 未対応ロケーションは早期リターン
-  if (coords.length > 0 && !wgs84ToLocal(coords[0][0], coords[0][1], location)) return null
+  // MapMeta 無し / GPS 原点未登録のロケーションは早期リターン
+  if (coords.length > 0 && !wgs84ToLocal(coords[0][0], coords[0][1], meta)) return null
 
   // 距離フィルタ: 頂点距離チェック + セグメント最短距離チェック
   // （長いラインが ego 直下を通る場合、頂点が遠くてもセグメントが近ければ表示する）
@@ -432,7 +451,7 @@ export function projectMapCoordsToCamera(
     const localCoords: [number, number][] = []
     let minDist = Infinity
     for (const [lon, lat] of coords) {
-      const local = wgs84ToLocal(lon, lat, location)
+      const local = wgs84ToLocal(lon, lat, meta)
       if (!local) continue
       localCoords.push(local)
       const d = Math.sqrt((local[0] - egoX) ** 2 + (local[1] - egoY) ** 2)
@@ -461,8 +480,8 @@ export function projectMapCoordsToCamera(
     // WGS84 → ローカル → カメラ座標系
     const camPts: number[][] = []
     for (const [lon, lat] of coords) {
-      const local = wgs84ToLocal(lon, lat, location)
-      if (!local) return null  // ロケーション不明は全体スキップ
+      const local = wgs84ToLocal(lon, lat, meta)
+      if (!local) return null  // 原点不明は全体スキップ
       camPts.push(localToCamera([local[0], local[1], 0], egoPose, calibSensor))
     }
 
@@ -487,7 +506,7 @@ export function projectMapCoordsToCamera(
   // 頂点スキップでなく交点計算を行うことで、後方をまたぐラインも正しく描画する
   const camPts: number[][] = []
   for (const [lon, lat] of coords) {
-    const local = wgs84ToLocal(lon, lat, location)
+    const local = wgs84ToLocal(lon, lat, meta)
     if (!local) continue
     camPts.push(localToCamera([local[0], local[1], 0], egoPose, calibSensor))
   }

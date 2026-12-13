@@ -1,5 +1,5 @@
 
-from sqlalchemy import ForeignKey
+from sqlalchemy import ForeignKey, Index
 from sqlalchemy import Float, Boolean, String, JSON
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from geoalchemy2 import Geometry
@@ -9,12 +9,24 @@ from app.db.base import Base
 class MapMeta(Base):
     """マップメタ情報（ロケーション・バージョン・サイズ）"""
     __tablename__ = "map_meta"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_map_meta_map_set_location", "map_set_id", "location"),
+    )
 
     token:      Mapped[str]   = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:   Mapped[str]   = mapped_column(String, nullable=False)  # 'boston-seaport' etc.
     version:    Mapped[str]   = mapped_column(String, nullable=False)  # '1.3' etc.
     canvas_edge: Mapped[list] = mapped_column(JSON, nullable=False)    # [width_m, height_m]
-    # basemap image path (optional, for visualization reference)
+    # basemap 画像のパス（GET /maps/{location}/basemap の配信元。未解決なら NULL）。
+    # map_set.dataroot からの相対パス（例: 'maps/36092f0b03a857c6a3403e25b4b7aab3.png'）。
+    # DATA_ROOT からの相対ではないので、配信時は必ず map_set.dataroot と組で解決する
     basemap_path: Mapped[str | None] = mapped_column(String, nullable=True)
 
 # ── Common Geometry Entities (Polygons and Lines) ────────────────────────────────────
@@ -26,8 +38,18 @@ class MapPolygon(Base):
     Coordinates are in SRID=3857 (Web Mercator, meters).
     """
     __tablename__ = "map_polygons"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_map_polygons_map_set_location", "map_set_id", "location"),
+    )
  
     token:    Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location: Mapped[str] = mapped_column(String, nullable=False) # 'boston-seaport' etc.
     # MultiPolygon geometry (allows for holes).
     geom: Mapped[object] = mapped_column(
@@ -41,8 +63,18 @@ class MapLine(Base):
     Coordinates are in SRID=3857 (Web Mercator, meters).
     """
     __tablename__ = "map_lines"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_map_lines_map_set_location", "map_set_id", "location"),
+    )
  
     token:    Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location: Mapped[str] = mapped_column(String, nullable=False)
     # LineString geometry.
     geom: Mapped[object] = mapped_column(
@@ -54,7 +86,17 @@ class MapLine(Base):
 class DrivableArea(Base):
     """Drivable area polygon, which may consist of multiple disjoint areas and holes."""
     __tablename__ = "drivable_areas"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_drivable_areas_map_set_location", "map_set_id", "location"),
+    )
     token:    Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location: Mapped[str] = mapped_column(String, nullable=False)
     # Connected polygons
     geom: Mapped[object] = mapped_column(
@@ -80,8 +122,18 @@ class RoadSegment(Base):
       the association is cleared instead (ondelete=SET NULL).
     """
     __tablename__ = "road_segments"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_road_segments_map_set_location", "map_set_id", "location"),
+    )
     # Columns
     token:               Mapped[str]  = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:            Mapped[str]  = mapped_column(String, nullable=False)
     polygon_token:       Mapped[str]  = mapped_column(
         ForeignKey("map_polygons.token", ondelete="RESTRICT"), nullable=False
@@ -116,8 +168,18 @@ class RoadSegment(Base):
 class RoadBlock(Base):
     """Represents a contiguous block of road, which may contain lanes, stop lines, traffic lights, etc."""
     __tablename__ = "road_blocks"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_road_blocks_map_set_location", "map_set_id", "location"),
+    )
     # Columns
     token:                Mapped[str]      = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:             Mapped[str]      = mapped_column(String, nullable=False)
     polygon_token:        Mapped[str]      = mapped_column(
         ForeignKey("map_polygons.token", ondelete="RESTRICT"), nullable=False
@@ -157,8 +219,18 @@ class RoadBlock(Base):
 class Lane(Base):
     """Each lane is a drivable path segment that may have lane dividers, arclines, and connectivity information."""
     __tablename__ = "lanes"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_lanes_map_set_location", "map_set_id", "location"),
+    )
     # Columns
     token:                Mapped[str]      = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:             Mapped[str]      = mapped_column(String, nullable=False)
     polygon_token:        Mapped[str]      = mapped_column(
         ForeignKey("map_polygons.token", ondelete="RESTRICT"), nullable=False
@@ -188,8 +260,18 @@ class Lane(Base):
 class LaneConnector(Base):
     """Lane connector path within an intersection"""
     __tablename__ = "lane_connectors"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_lane_connectors_map_set_location", "map_set_id", "location"),
+    )
     # Columns
     token:         Mapped[str]      = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:      Mapped[str]      = mapped_column(String, nullable=False)
     polygon_token: Mapped[str | None] = mapped_column(
         ForeignKey("map_polygons.token", ondelete="SET NULL"), nullable=True
@@ -207,8 +289,18 @@ class LaneConnector(Base):
 class CarparkArea(Base):
     """Parking area polygon, which may consist of multiple disjoint areas and holes. Each CarparkArea belongs to a RoadBlock."""
     __tablename__ = "carpark_areas"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_carpark_areas_map_set_location", "map_set_id", "location"),
+    )
     # Columns
     token:            Mapped[str]   = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:         Mapped[str]   = mapped_column(String, nullable=False)
     polygon_token:    Mapped[str]   = mapped_column(
         ForeignKey("map_polygons.token", ondelete="RESTRICT"), nullable=False
@@ -228,8 +320,18 @@ class CarparkArea(Base):
 class StopLine(Base):
     """Stop line polygon, which may consist of multiple disjoint areas and holes. Each StopLine belongs to a RoadBlock and may have associated PedCrossings and TrafficLights."""
     __tablename__ = "stop_lines"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_stop_lines_map_set_location", "map_set_id", "location"),
+    )
     # Columns
     token:            Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:         Mapped[str] = mapped_column(String, nullable=False)
     polygon_token:    Mapped[str] = mapped_column(
         ForeignKey("map_polygons.token", ondelete="RESTRICT"), nullable=False
@@ -252,8 +354,18 @@ class StopLine(Base):
 class PedCrossing(Base):
     """Pedestrian crossing polygon, which may consist of multiple disjoint areas and holes. Each PedCrossing belongs to a RoadSegment."""
     __tablename__ = "ped_crossings"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_ped_crossings_map_set_location", "map_set_id", "location"),
+    )
     # Columns
     token:              Mapped[str]      = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:           Mapped[str]      = mapped_column(String, nullable=False)
     polygon_token:      Mapped[str]      = mapped_column(
         ForeignKey("map_polygons.token", ondelete="RESTRICT"), nullable=False
@@ -272,8 +384,18 @@ class PedCrossing(Base):
 class Walkway(Base):
     """Sidewalk polygon, which may consist of multiple disjoint areas and holes. Each Walkway belongs to a RoadSegment."""
     __tablename__ = "walkways"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_walkways_map_set_location", "map_set_id", "location"),
+    )
     # Columns
     token:         Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:      Mapped[str] = mapped_column(String, nullable=False)
     polygon_token: Mapped[str] = mapped_column(
         ForeignKey("map_polygons.token", ondelete="RESTRICT"), nullable=False
@@ -290,8 +412,18 @@ class Walkway(Base):
 class RoadDivider(Base):
     """Road divider line (white lines only, excluding central reservations)"""
     __tablename__ = "road_dividers"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_road_dividers_map_set_location", "map_set_id", "location"),
+    )
     # Columns
     token:              Mapped[str]      = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:           Mapped[str]      = mapped_column(String, nullable=False)
     line_token:         Mapped[str]      = mapped_column(
         ForeignKey("map_lines.token", ondelete="RESTRICT"), nullable=False
@@ -310,8 +442,18 @@ class RoadDivider(Base):
 class LaneDivider(Base):
     """Lane divider line (white lines only, excluding central reservations)"""
     __tablename__ = "lane_dividers"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_lane_dividers_map_set_location", "map_set_id", "location"),
+    )
     # Columns
     token:      Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:   Mapped[str] = mapped_column(String, nullable=False)
     line_token: Mapped[str] = mapped_column(
         ForeignKey("map_lines.token", ondelete="RESTRICT"), nullable=False
@@ -330,8 +472,18 @@ class LaneDivider(Base):
 class TrafficLight(Base):
     """Traffic light with position, type, and associated items (e.g. traffic_light_type: 'VERTICAL', items: [{'color': 'RED', 'shape': 'CIRCLE', 'rel_pos': [x, y], 'to_road_block_tokens': [...]}, ...])"""
     __tablename__ = "traffic_lights"
+    __table_args__ = (
+        # location 絞り込みを map_set 内で行うための複合インデックス
+        Index("ix_traffic_lights_map_set_location", "map_set_id", "location"),
+    )
     # Columns
     token:                 Mapped[str]      = mapped_column(String, primary_key=True)
+    # 所属マップセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    map_set_id: Mapped[str] = mapped_column(
+        ForeignKey("map_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元マップデータでの token（名前空間化前）
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     location:              Mapped[str]      = mapped_column(String, nullable=False)
     line_token:            Mapped[str]      = mapped_column(
         ForeignKey("map_lines.token", ondelete="RESTRICT"), nullable=False

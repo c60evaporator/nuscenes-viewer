@@ -12,6 +12,7 @@ import { useScenes, useDeleteScene } from '@/api/scenes'
 import { ApiError } from '@/api/client'
 import { useLogsByLocation } from '@/api/logs'
 import { useMaps } from '@/api/maps'
+import { useHasMapSet } from '@/api/datasets'
 import { useSensors } from '@/api/sensors'
 import { downloadNuscenesExport } from '@/api/export'
 import { useViewerStore } from '@/store/viewerStore'
@@ -34,6 +35,7 @@ export default function ScenePage({ activeTab, onTabChange }: ScenePageProps) {
   // 中央ペインの Waypoint クリックで選択した scene（リストを可視域までスクロールさせる用）
   const [mapClickedToken, setMapClickedToken] = useState<string | null>(null)
 
+  const currentDatasetId   = useViewerStore((s) => s.currentDatasetId)
   const currentMapLocation = useViewerStore((s) => s.currentMapLocation)
   const currentSceneToken  = useViewerStore((s) => s.currentSceneToken)
   const setScene           = useViewerStore((s) => s.setScene)
@@ -55,6 +57,19 @@ export default function ScenePage({ activeTab, onTabChange }: ScenePageProps) {
   )
   // 参照データ（location / sensor）が揃うまではバリデーションを走らせない
   const refDataReady = !!mapsData && !!sensorsData
+  // マップ未紐付けデータセットでは location の照合先が無いため事前チェックを省く
+  // （最終的な検証はバックエンドが dataset.map_set_id を見て行う）
+  const hasMapSet = useHasMapSet()
+
+  // データセット変更時にリセット（派生 state）。
+  // log token / scene token は前データセットのものなので必ず捨てる
+  const [prevDatasetId, setPrevDatasetId] = useState(currentDatasetId)
+  if (prevDatasetId !== currentDatasetId) {
+    setPrevDatasetId(currentDatasetId)
+    setSelectedLogToken(null)
+    setMapClickedToken(null)
+    setPendingScrollName(null)
+  }
 
   // ロケーション内の log token セット
   const locationLogTokens = useMemo(
@@ -182,6 +197,8 @@ export default function ScenePage({ activeTab, onTabChange }: ScenePageProps) {
           size="sm"
           className="flex-1 text-white text-[11px]"
           style={{ backgroundColor: '#4A90D9' }}
+          disabled={!currentDatasetId}
+          title={!currentDatasetId ? 'データセットを選択してください' : undefined}
           onClick={() => setAddSceneOpen(true)}
         >
           Add Scene
@@ -272,6 +289,7 @@ export default function ScenePage({ activeTab, onTabChange }: ScenePageProps) {
         onClose={() => setAddSceneOpen(false)}
         validLocations={validLocations}
         validSensorTokens={validSensorTokens}
+        skipLocationCheck={hasMapSet === false}
         refReady={refDataReady}
         onImported={(r) => setPendingScrollName(r.added_scene_names[0] ?? null)}
       />

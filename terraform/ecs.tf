@@ -133,7 +133,12 @@ resource "aws_ecs_task_definition" "import" {
       containerPort = 8000
       protocol      = "tcp"
     }]
-    command = ["python", "scripts/import_nuscenes.py", "--dataset-version", "v1.0-mini"]
+    # --dataset-root は DATA_ROOT からの相対パス（S3 では data/{dataset-root}/ 配下に対応）
+    command = ["python", "scripts/import_nuscenes.py",
+      "--dataset-root", "nuscenes",
+      "--dataset-name", "nuscenes-mini",
+      "--dataset-version", "v1.0-mini",
+      "--map-set-name", "nuscenes-map-v1.3"]
     environment = [
       { name = "DEPLOY_ENV",  value = "aws" },
       { name = "PYTHONPATH",  value = "/app" }
@@ -174,7 +179,11 @@ resource "aws_ecs_task_definition" "import_map" {
       containerPort = 8000
       protocol      = "tcp"
     }]
-    command = ["python", "scripts/import_nuscenes_map.py"]
+    # --map-set-root はデータセットルート相当の粒度（配下に maps/expansion/ を期待する）
+    command = ["python", "scripts/import_nuscenes_map.py",
+      "--map-set-root", "nuscenes",
+      "--map-set-name", "nuscenes-map-v1.3",
+      "--map-set-version", "1.3"]
     environment = [
       { name = "DEPLOY_ENV",  value = "aws" },
       { name = "PYTHONPATH",  value = "/app" }

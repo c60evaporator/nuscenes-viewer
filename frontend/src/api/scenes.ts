@@ -1,47 +1,64 @@
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from './client'
+import { useViewerStore } from '@/store/viewerStore'
 import type { Scene, Sample, SceneListResponse } from '../types/scene'
 import type { SceneDeleteResult } from '../types/sceneDelete'
 import type { EgoPosePoint, SceneSampleSensorData } from '../types/sensor'
 
 export function useScenes(params?: { limit?: number; offset?: number }) {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
   const limit  = params?.limit  ?? 50
   const offset = params?.offset ?? 0
   return useQuery({
-    queryKey: ['scenes', limit, offset],
+    queryKey: ['scenes', datasetId, limit, offset],
     queryFn:  () => apiFetch<SceneListResponse>(`/scenes?limit=${limit}&offset=${offset}`),
+    enabled:  !!datasetId,
   })
 }
 
 export function useScene(token: string | null) {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
   return useQuery({
-    queryKey: ['scene', token],
+    queryKey: ['scene', datasetId, token],
     queryFn:  () => apiFetch<Scene>(`/scenes/${token}`),
-    enabled:  !!token,
+    enabled:  !!token && !!datasetId,
   })
 }
 
 export function useSceneSamples(token: string | null) {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
   return useQuery({
-    queryKey: ['scene-samples', token],
+    queryKey: ['scene-samples', datasetId, token],
     queryFn:  () => apiFetch<Sample[]>(`/scenes/${token}/samples`),
-    enabled:  !!token,
+    enabled:  !!token && !!datasetId,
   })
 }
 
-export function useSceneEgoPoses(token: string | null) {
-  return useQuery({
-    queryKey: ['scene-ego-poses', token],
+/** シーンの ego-poses の queryOptions（単発取得と並列取得でキー共有） */
+export function sceneEgoPosesQueryOptions(datasetId: string, token: string) {
+  return {
+    queryKey: ['scene-ego-poses', datasetId, token] as const,
     queryFn:  () => apiFetch<EgoPosePoint[]>(`/scenes/${token}/ego-poses`),
-    enabled:  !!token,
+  }
+}
+
+export function useSceneEgoPoses(token: string | null) {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
+  return useQuery({
+    ...sceneEgoPosesQueryOptions(datasetId ?? '', token ?? ''),
+    enabled: !!token && !!datasetId,
   })
 }
 
 /** scene 内全 sample のセンサーデータマップを一括取得する queryOptions（動画生成用） */
-export function sceneSensorDataQueryOptions(token: string, channels: string[]) {
+export function sceneSensorDataQueryOptions(
+  datasetId: string,
+  token: string,
+  channels: string[],
+) {
   const channelsCsv = [...channels].sort().join(',')
   return {
-    queryKey: ['scene-sensor-data', token, channelsCsv] as const,
+    queryKey: ['scene-sensor-data', datasetId, token, channelsCsv] as const,
     queryFn: () =>
       apiFetch<SceneSampleSensorData[]>(
         `/scenes/${token}/sensor-data?channels=${encodeURIComponent(channelsCsv)}`,
@@ -70,11 +87,12 @@ export interface SceneEgoPoseGroup {
 
 /** 複数シーンの Ego-poses を並列取得し、シーントークン付きグループ配列で返す */
 export function useAllScenesEgoPoses(sceneTokens: string[]) {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
   const results = useQueries({
     queries: sceneTokens.map((token) => ({
-      queryKey:  ['scene-ego-poses', token],
-      queryFn:   () => apiFetch<EgoPosePoint[]>(`/scenes/${token}/ego-poses`),
+      ...sceneEgoPosesQueryOptions(datasetId ?? '', token),
       staleTime: Infinity,
+      enabled:   !!datasetId,
     })),
   })
   // useQueries は入力順を保証するので、filter 前に token とペア化して対応を保つ

@@ -1,14 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
-import { apiFetch } from './client'
+import { apiFetch, apiUrl } from './client'
+import { useViewerStore } from '@/store/viewerStore'
 import type { PointCloud } from '../types/sensor'
 
 /**
  * センサー画像を ImageBitmap として取得する。
  * maxSize 指定時は長辺が maxSize 以下に縮小された画像を取得する（動画生成用・aws環境では無効）
+ *
+ * バイナリ配信なので apiFetch（JSON 前提）は通せない。URL のデータセット階層は apiUrl に任せる。
  */
 export async function fetchSensorImageBitmap(token: string, maxSize?: number): Promise<ImageBitmap> {
   const params = maxSize ? `?max_size=${maxSize}` : ''
-  const res = await fetch(`/api/v1/sensor-data/${token}/image${params}`)
+  const res = await fetch(apiUrl(`/sensor-data/${token}/image${params}`))
   if (!res.ok) throw new Error('image fetch failed')
 
   // AWS mode: response is {"url": "..."} → fetch from CloudFront
@@ -25,10 +28,11 @@ export async function fetchSensorImageBitmap(token: string, maxSize?: number): P
 }
 
 export function useSensorImage(token: string | null) {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
   return useQuery({
-    queryKey: ['sensor-image', token],
+    queryKey: ['sensor-image', datasetId, token],
     queryFn:   () => fetchSensorImageBitmap(token!),
-    enabled:   !!token,
+    enabled:   !!token && !!datasetId,
     staleTime: Infinity,
     gcTime:    Infinity,
   })
@@ -36,11 +40,15 @@ export function useSensorImage(token: string | null) {
 
 /**
  * 動画生成用の縮小画像 queryOptions。
- * 表示用フル解像度キャッシュ（['sensor-image', token]）とはキーを分離し、gcTime を短めにする
+ * 表示用フル解像度キャッシュ（['sensor-image', datasetId, token]）とはキーを分離し、gcTime を短めにする
  */
-export function videoSensorImageQueryOptions(token: string, maxSize: number) {
+export function videoSensorImageQueryOptions(
+  datasetId: string,
+  token: string,
+  maxSize: number,
+) {
   return {
-    queryKey:  ['sensor-image-video', token, maxSize] as const,
+    queryKey:  ['sensor-image-video', datasetId, token, maxSize] as const,
     queryFn:   () => fetchSensorImageBitmap(token, maxSize),
     staleTime: Infinity,
     gcTime:    5 * 60 * 1000,
@@ -48,9 +56,13 @@ export function videoSensorImageQueryOptions(token: string, maxSize: number) {
 }
 
 /** 点群の queryOptions（usePointCloud と動画生成プリフェッチでキャッシュキーを共有する） */
-export function pointCloudQueryOptions(token: string, refSensorToken?: string | null) {
+export function pointCloudQueryOptions(
+  datasetId: string,
+  token: string,
+  refSensorToken?: string | null,
+) {
   return {
-    queryKey: ['pointcloud', token, refSensorToken ?? null] as const,
+    queryKey: ['pointcloud', datasetId, token, refSensorToken ?? null] as const,
     queryFn: () => {
       const params = refSensorToken ? `?ref_sensor_token=${refSensorToken}` : ''
       return apiFetch<PointCloud>(`/sensor-data/${token}/pointcloud${params}`)
@@ -61,18 +73,20 @@ export function pointCloudQueryOptions(token: string, refSensorToken?: string | 
 }
 
 export function useSensorDataEgoPose(token: string | null) {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
   return useQuery({
-    queryKey: ['sensor-data-ego-pose', token],
+    queryKey: ['sensor-data-ego-pose', datasetId, token],
     queryFn: () =>
       apiFetch<{ translation: number[]; rotation: number[] }>(`/sensor-data/${token}/ego-pose`),
-    enabled:   !!token,
+    enabled:   !!token && !!datasetId,
     staleTime: Infinity,
   })
 }
 
 export function usePointCloud(token: string | null, refSensorToken?: string | null) {
+  const datasetId = useViewerStore((s) => s.currentDatasetId)
   return useQuery({
-    ...pointCloudQueryOptions(token ?? '', refSensorToken),
-    enabled: !!token,
+    ...pointCloudQueryOptions(datasetId ?? '', token ?? '', refSensorToken),
+    enabled: !!token && !!datasetId,
   })
 }

@@ -1,5 +1,19 @@
 import { describe, it, expect } from 'vitest'
-import { project3DTo2D, egoPoseToPixel, bboxCornersToGlobal, quaternionToEulerDeg, eulerDegToQuaternion, globalToSensor, sensorToGlobal } from '@/lib/coordinateUtils'
+import { project3DTo2D, egoPoseToPixel, bboxCornersToGlobal, quaternionToEulerDeg, eulerDegToQuaternion, globalToSensor, sensorToGlobal, makeMapProjection, localToWgs84, getBasemapBounds } from '@/lib/coordinateUtils'
+import type { MapMeta } from '@/types/map'
+
+/** テスト用 MapMeta（GET /maps レスポンス相当。旧 NUSCENES_MAP_META と同値） */
+function makeMeta(overrides: Partial<MapMeta> = {}): MapMeta {
+  return {
+    token:       'map-test-token',
+    location:    'singapore-onenorth',
+    version:     '1.3',
+    canvas_edge: [1585.6, 2025.0],
+    origin_lat:  1.2882100888758645,
+    origin_lon:  103.78475189208984,
+    ...overrides,
+  }
+}
 
 // Identity ego pose and sensor: no rotation, no translation
 const IDENTITY_POSE = {
@@ -52,8 +66,8 @@ describe('project3DTo2D', () => {
 })
 
 describe('egoPoseToPixel', () => {
-  // singapore-onenorth: canvasEdge=[1585.6, 2025.0], dispSize=[1000, 1000]
-  const LOC  = 'singapore-onenorth'
+  // singapore-onenorth: canvas_edge=[1585.6, 2025.0], dispSize=[1000, 1000]
+  const LOC  = makeMeta()
   const DISP: [number, number] = [1000, 1000]
 
   it('converts x proportionally to dispW', () => {
@@ -82,8 +96,8 @@ describe('egoPoseToPixel', () => {
     expect(py).toBeCloseTo(1000)
   })
 
-  it('returns [0,0] for unknown location', () => {
-    const result = egoPoseToPixel([100, 100, 0], 'unknown-place', DISP)
+  it('returns [0,0] when MapMeta is missing', () => {
+    const result = egoPoseToPixel([100, 100, 0], null, DISP)
     expect(result).toEqual([0, 0])
   })
 })
@@ -188,5 +202,73 @@ describe('globalToSensor / sensorToGlobal 往復変換', () => {
     expect(back[0]).toBeCloseTo(sensorPt[0], 5)
     expect(back[1]).toBeCloseTo(sensorPt[1], 5)
     expect(back[2]).toBeCloseTo(sensorPt[2], 5)
+  })
+})
+
+describe('makeMapProjection', () => {
+  const DISP: [number, number] = [1000, 1000]
+
+  it('MapMeta があれば egoPoseToPixel と同じ結果になる', () => {
+    const meta = makeMeta()
+    const project = makeMapProjection(meta, [])
+    expect(project([100, 200, 0], DISP)).toEqual(egoPoseToPixel([100, 200, 0], meta, DISP))
+  })
+
+  it('MapMeta が null ならフィット投影になり、範囲が表示領域に収まる', () => {
+    const points = [[0, 0, 0], [100, 50, 0]]
+    const project = makeMapProjection(null, points)
+    const [x0, y0] = project(points[0], DISP)
+    const [x1, y1] = project(points[1], DISP)
+    for (const v of [x0, y0, x1, y1]) {
+      expect(v).toBeGreaterThanOrEqual(0)
+      expect(v).toBeLessThanOrEqual(1000)
+    }
+    // Y 軸は反転（north が上）
+    expect(y1).toBeLessThan(y0)
+    expect(x1).toBeGreaterThan(x0)
+  })
+
+  it('マップ未登録（MapMeta なし）でもフィット投影にフォールバックする', () => {
+    const project = makeMapProjection(null, [[0, 0, 0], [10, 10, 0]])
+    const [x, y] = project([5, 5, 0], DISP)
+    expect(Number.isFinite(x)).toBe(true)
+    expect(Number.isFinite(y)).toBe(true)
+    expect(x).toBeGreaterThan(0)
+  })
+
+  it('点が 1 つ / 0 個でも NaN にならない', () => {
+    expect(makeMapProjection(null, [[3, 3, 0]])([3, 3, 0], DISP).every(Number.isFinite)).toBe(true)
+    expect(makeMapProjection(null, [])([0, 0, 0], DISP).every(Number.isFinite)).toBe(true)
+  })
+})
+
+describe('MapMeta 由来の GPS 原点', () => {
+  it('origin_lat / origin_lon から WGS84 に変換する', () => {
+    const meta = makeMeta()
+    const wgs = localToWgs84(0, 0, meta)
+    expect(wgs).not.toBeNull()
+    expect(wgs![1]).toBeCloseTo(meta.origin_lat!, 6)
+    expect(wgs![0]).toBeCloseTo(meta.origin_lon!, 6)
+  })
+
+  it('原点が未登録（null）なら変換できず null を返す', () => {
+    const meta = makeMeta({ origin_lat: null, origin_lon: null })
+    expect(localToWgs84(10, 10, meta)).toBeNull()
+    expect(getBasemapBounds(meta)).toBeNull()
+  })
+
+  it('MapMeta 自体が無ければ bounds も null', () => {
+    expect(getBasemapBounds(null)).toBeNull()
+    expect(localToWgs84(10, 10, null)).toBeNull()
+  })
+
+  it('bounds は canvas_edge の南西〜北東をカバーする', () => {
+    const meta = makeMeta()
+    const bounds = getBasemapBounds(meta)
+    expect(bounds).not.toBeNull()
+    const [west, south, east, north] = bounds!
+    expect(west).toBeLessThan(east)
+    expect(south).toBeLessThan(north)
+    expect(south).toBeCloseTo(meta.origin_lat!, 6)
   })
 })

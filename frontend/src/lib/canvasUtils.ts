@@ -5,24 +5,38 @@
 import type { EgoPosePoint } from '../types/sensor'
 import type { Annotation } from '../types/annotation'
 import { WAYPOINTS } from '@/config/settings'
-import { egoPoseToPixel, project3DTo2D, bboxCornersToGlobal } from './coordinateUtils'
+import type { WaypointRole } from '@/config/settings'
+import { withAlpha } from './colorUtils'
+import { project3DTo2D, bboxCornersToGlobal } from './coordinateUtils'
+import type { MapProjection } from './coordinateUtils'
 import { getBBoxFrontCenter, getBBoxArrowTip } from './bboxArrowGeometry'
 
 // ── Ego Pose 描画 ────────────────────────────────────────────────────────────
+
+/** waypoint の点の色（config/settings.yml の waypoints.colors 由来） */
+function dotColor(role: WaypointRole): string {
+  const c = WAYPOINTS.COLORS[role]
+  return withAlpha(c.color, c.dot_opacity)
+}
+
+/** waypoint の軌跡線の色。line_opacity 未指定の役割では点と同じ不透明度を使う */
+function lineColor(role: WaypointRole): string {
+  const c = WAYPOINTS.COLORS[role]
+  return withAlpha(c.color, c.line_opacity ?? c.dot_opacity)
+}
 
 export function drawEgoPoses(
   ctx:         CanvasRenderingContext2D,
   poses:       EgoPosePoint[],
   currentIndex: number,
   displaySize: [number, number],
-  location:    string,
+  project:     MapProjection,
   showStartEnd: boolean = true,
-  dotRadiusPx: number   = WAYPOINTS.SAMPLE_WAYPOINT_SIZE,  // 通常点の半径px（幅3000px基準）。強調点は2倍、Start/Endは1.5倍
+  dotRadiusPx: number   = WAYPOINTS.SIZES.sample,  // 通常点の半径px（幅3000px基準）。強調点は2倍、Start/Endは1.5倍
 ): void {
   if (poses.length === 0) return
 
-  const toPixel = (t: number[]): [number, number] =>
-    egoPoseToPixel(t, location, displaySize)
+  const toPixel = (t: number[]): [number, number] => project(t, displaySize)
 
   // basemapが大きいほどサイズを拡大補正（基準: 幅3000px想定）
   const sizeScale = displaySize[0] / 3000
@@ -39,7 +53,7 @@ export function drawEgoPoses(
 
   // 軌跡ライン
   ctx.beginPath()
-  ctx.strokeStyle = 'rgba(100, 160, 255, 0.6)'
+  ctx.strokeStyle = lineColor('selected')
   ctx.lineWidth   = lineWidth
   ctx.lineJoin    = 'round'
   ctx.lineCap     = 'round'
@@ -58,7 +72,10 @@ export function drawEgoPoses(
     const isLast    = i === poses.length - 1
 
     const radius = isCurrent ? currentRadius : (isFirst || isLast) ? endRadius : dotRadius
-    const color  = isCurrent ? '#FF4444' : isFirst ? '#44FF88' : isLast ? '#FFAA44' : 'rgba(100, 160, 255, 0.8)'
+    // Start/End ラベルの背景色も同じ color を使う
+    const color  = dotColor(
+      isCurrent ? 'current' : isFirst ? 'start' : isLast ? 'end' : 'selected',
+    )
 
     ctx.beginPath()
     ctx.arc(px, py, radius, 0, Math.PI * 2)
@@ -108,8 +125,8 @@ export function drawEgoPosesBackground(
   ctx:         CanvasRenderingContext2D,
   poseGroups:  EgoPosePoint[][],
   displaySize: [number, number],
-  location:    string,
-  dotRadiusPx: number = WAYPOINTS.SCENE_WAYPOINT_SIZE,  // 点の半径px（幅3000px基準）
+  project:     MapProjection,
+  dotRadiusPx: number = WAYPOINTS.SIZES.scene,  // 点の半径px（幅3000px基準）
 ): void {
   if (poseGroups.length === 0) return
 
@@ -120,10 +137,10 @@ export function drawEgoPosesBackground(
   ctx.save()
   poseGroups.forEach((poses) => {
     if (poses.length === 0) return
-    const toPixel = (t: number[]): [number, number] => egoPoseToPixel(t, location, displaySize)
+    const toPixel = (t: number[]): [number, number] => project(t, displaySize)
 
     ctx.beginPath()
-    ctx.strokeStyle = 'rgba(100, 160, 255, 0.4)'
+    ctx.strokeStyle = lineColor('unselected')
     ctx.lineWidth   = lineWidth
     ctx.lineJoin    = 'round'
     ctx.lineCap     = 'round'
@@ -138,7 +155,7 @@ export function drawEgoPosesBackground(
       const [px, py] = toPixel(pose.translation)
       ctx.beginPath()
       ctx.arc(px, py, dotRadius, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(100, 160, 255, 0.55)'
+      ctx.fillStyle = dotColor('unselected')
       ctx.fill()
     })
   })
@@ -154,7 +171,7 @@ export function hitTestEgoPoseGroups(
   poseGroups:  EgoPosePoint[][],
   canvasXY:    [number, number],
   displaySize: [number, number],
-  location:    string,
+  project:     MapProjection,
   hitRadiusPx: number,
 ): number | null {
   const [cx, cy] = canvasXY
@@ -163,7 +180,7 @@ export function hitTestEgoPoseGroups(
 
   poseGroups.forEach((poses, groupIndex) => {
     for (const pose of poses) {
-      const [px, py] = egoPoseToPixel(pose.translation, location, displaySize)
+      const [px, py] = project(pose.translation, displaySize)
       const dx = px - cx
       const dy = py - cy
       const dist2 = dx * dx + dy * dy

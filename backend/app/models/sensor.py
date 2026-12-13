@@ -2,13 +2,19 @@ from app.models.scene import Sample
 from sqlalchemy import String, BigInteger, Boolean, ForeignKey, JSON, Index
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from app.db.base import Base
- 
- 
+
+
 class Sensor(Base):
     """センサー定義（カメラ・LiDAR・RADARの種別）"""
     __tablename__ = "sensors"
     # Columns
     token:    Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id: Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     channel:  Mapped[str] = mapped_column(String, nullable=False)  # 'CAM_FRONT', 'LIDAR_TOP' etc.
     modality: Mapped[str] = mapped_column(String, nullable=False)  # 'camera', 'lidar', 'radar'
     # Relationships
@@ -17,13 +23,19 @@ class Sensor(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
- 
- 
+
+
 class CalibratedSensor(Base):
     """キャリブレーション済みセンサー（車体座標系での位置・姿勢・内部パラメータ）"""
     __tablename__ = "calibrated_sensors"
     # Columns
     token:        Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id:   Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     sensor_token: Mapped[str] = mapped_column(
         ForeignKey("sensors.token", ondelete="RESTRICT"), nullable=False
     )
@@ -43,13 +55,19 @@ class CalibratedSensor(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
- 
- 
+
+
 class EgoPose(Base):
     """自車位置姿勢（各タイムスタンプでのグローバル座標）"""
     __tablename__ = "ego_poses"
     # Columns
     token:       Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id:  Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     timestamp:   Mapped[int] = mapped_column(BigInteger, nullable=False)
     # グローバル座標系での位置・姿勢
     translation: Mapped[list] = mapped_column(JSON, nullable=False)  # [x, y, z]
@@ -64,8 +82,8 @@ class EgoPose(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
- 
- 
+
+
 class SampleData(Base):
     """センサー1フレーム分のデータ参照（ファイルパス・タイムスタンプ）"""
     __tablename__ = "sample_data"
@@ -75,6 +93,12 @@ class SampleData(Base):
     )
     # Columns
     token:                   Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id:              Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token:            Mapped[str | None] = mapped_column(String, nullable=True)
     sample_token:            Mapped[str] = mapped_column(
         ForeignKey("samples.token", ondelete="CASCADE"), nullable=False
     )
@@ -109,4 +133,3 @@ class SampleData(Base):
     sample:            Mapped["Sample"]           = relationship(back_populates="sample_data")
     calibrated_sensor: Mapped["CalibratedSensor"] = relationship(back_populates="sample_data")
     ego_pose:          Mapped["EgoPose"]          = relationship(back_populates="sample_data")
- 

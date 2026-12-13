@@ -2,7 +2,10 @@
 nuscenes-viewerのフロントエンド
 
 ## UI Overview
-- Mapを画面左上の`Map Selection`プルダウンメニューで選択し、Map内のリソース（Scene, Sample, Instance, Annotation, Map）を表示するWebアプリ
+- 画面左上の`Dataset`プルダウンでデータセットを、隣の`Location`プルダウンでロケーションを選び、
+  その中のリソース（Scene, Sample, Instance, Annotation, Map）を表示するWebアプリ
+- Location の選択肢は logs 由来でマップの有無と独立。マップ未紐付けデータセットでは
+  Map / Sample&Map タブのみ disabled になる
 - 表示するリソースの種類を画面上側のタブで切り替え、それぞれ別画面で表示する
 - リソース表示用画面はScene, Sample, Instance, Annotation, Map, Sample&Mapの6種類（各画面の詳細は後ほど記載）
 - Map上に表示されたポリゴン、ライン、ポイント、およびカメラやLiDAR画面上に表示されたアノテーション（バウンディングボックス）はクリックで選択できるようにする
@@ -10,23 +13,38 @@ nuscenes-viewerのフロントエンド
 ## Tech Stack
 - 描画:      Deck.gl 9.x
 - UI:        React 19 + TypeScript 5.x + Vite 6.x
-- スタイル:  Tailwind CSS 4.x + shadcn/ui
+- スタイル:  Tailwind CSS 3.x + shadcn/ui
 - 状態管理:  Zustand 5.x
 - API通信:   TanStack Query（@tanstack/react-query）5.x
 - フォーム:  React Hook Form 7.x + Zod 3.x（アノテーション編集部分）
-- テスト:    Vitest 3.x
+- テスト:    Vitest 4.x
 
 ## API
 - baseURL: /api/v1
 - クライアント: src/api/client.ts の apiFetch を必ず経由する
 - コンポーネントから直接fetchを呼ばない
+- `/datasets` `/map-sets` 以外は **URL に `/datasets/{id}` が必要**。
+  差し込みは apiFetch / apiUrl が行うので、呼び出し側は `/scenes?limit=50` の
+  ようなリソース相対パスだけを渡す
+- 全 queryKey の第2要素に datasetId を入れる（`['scenes', datasetId, ...]`）。
+  `staleTime: Infinity` のものは特に注意。invalidateQueries のキーも同じ並びにする
 
 ## レイアウト共通仕様
 - 全体: 3ペイン構成（左280px固定 / 中央flex / 右280px固定）
 - ヘッダー: 上部固定バー（黒背景）
-  - 左端: Map Selectionプルダウン
-  - 残り: Scene/Sample/Instance/Annotation/Map/Sample&Map タブ
+  - 左端: Location プルダウン（データセット名はヘッダーに出さない。
+    現在のデータセットは ☰ 内の `Current set:` で確認する）
+  - 中央: Scene/Sample/Instance/Annotation/Map/Sample&Map タブ
   - アクティブタブは青文字
+  - 右端: ハンバーガーボタン（`components/layout/HamburgerMenu.tsx`）。クリックで
+    Change Dataset / Settings / Account / Help / Log out のメニューを開く。
+    仕様は`design_document/frontend/HamburgerMenu.md`。
+    **Change Dataset 以外の処理は未実装**（押すと閉じるだけ）
+- **データセットの切り替えは ☰ → Change Dataset のモーダルからのみ行う**
+  （`components/layout/ChangeDatasetModal.tsx`）。ヘッダーにプルダウンは置かない
+- 切り替えの副作用は `hooks/useSwitchDataset.ts` に集約する
+  （viewerStore のリセット / navigationStore の unlock / editStore の endSession /
+  queryClient.removeQueries）。直接 `setDataset` を呼ばないこと
 - 左ペイン: 上部フィルタ群（濃いグレー背景） + リスト（白背景・枠線あり）
 - 右ペイン: テキスト情報エリア + 下部にアクションボタン（青）
 - ボタン色: #4A90D9（青）
@@ -34,21 +52,22 @@ nuscenes-viewerのフロントエンド
 
 ### 中央ペイン（メインエリア）分割パターン
 - パターンA（全面）: Scene, Sample, Map
-- パターンB（上2/3 + 下1/3）: Instance, Annotation, Sample&Map
+- パターンB（上2/3 + 下1/3）: Instance, Sample&Map
+- パターンC（左列60% + 右列40%、各列を上下2分割）: Annotation
 
 ## 各画面の仕様
 画面デザイン案は`design_document/frontend/design_mockups`も参照
 
 ### 1. Scene
-- `Map Selection`プルダウンメニューで選択したMapに紐づくScene情報を表示する
+- `Location`プルダウンメニューで選択したロケーションに紐づくScene情報を表示する
 - 左側のペインにSceneの一覧をリスト表示（ソートは名前順）。クリックで特定のSceneを選択できるようにする
 - 左側のペイン上側にプルダウンメニューのLogフィルタを設置し、リスト表示のSceneを絞れるようにする（フィルタなしをデフォルトの選択肢にする）
-- 中央のメイン画面に、左側のペインでクリック選択したSceneの全てのSampleのEgo poseの点を、地図の画像（`$NUSCENES_DATAROOT/maps`直下の対応するpng）上に点の集合として表示（最初と最後の点だけ色を変えて"Start", "End"と表記）
+- 中央のメイン画面に、左側のペインでクリック選択したSceneの全てのSampleのEgo poseの点を、地図の画像（`{map_set.dataroot}/maps`直下の対応するpng（`GET /maps/{location}/basemap` が配信））上に点の集合として表示（最初と最後の点だけ色を変えて"Start", "End"と表記）
 - 右側のペインに、左側のペインで選択したSceneの情報を表示（token, description等のAPIのフィールド情報）
 - 右側のペイン下部に`Samples`と`Instances`と`Sample&Map`ボタンを設置し、それぞれを押すとSceneでフィルタをかけた「Sample」画面、「Instance」画面、「Sample&Map」画面に遷移するようにする
 
 ### 2. Sample
-- `Map Selection`プルダウンメニューで選択したMapに紐づくSample情報を表示する
+- `Location`プルダウンメニューで選択したロケーションに紐づくSample情報を表示する
 - 左側のペインにSampleの一覧をリスト表示（ソートはtimestamp昇順）。クリックで特定のSampleを選択できるようにする
 - 左側のペイン上側にプルダウンメニューのSceneフィルタを設置し、リスト表示対象のSampleを絞れるようにする。デフォルト値は最初のScene。Scene画面から`Samples`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
 - 中央のメイン画面に、左側のペインでクリック選択したSampleのアノテーションを表示
@@ -70,44 +89,44 @@ nuscenes-viewerのフロントエンド
 - 下部: Annotations ボタン
 
 ### 3. Instance
-- `Map Selection`プルダウンメニューで選択したMapに紐づくInstance情報を表示する
+- `Location`プルダウンメニューで選択したロケーションに紐づくInstance情報を表示する
 - 左側のペインにInstanceの一覧をリスト表示（ソートは`frontend/config/settings.yml`の`annotation.category_order`の順番）。クリックで特定のInstanceを選択できるようにする
 - 左側のペイン上側にプルダウンメニューのSceneフィルタを設置し、リスト表示対象のInstanceを絞れるようにする。デフォルト値は最初のScene。Scene画面から`Instances`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
 - Sceneフィルタの下にCategoryフィルタを設置（フィルタなしをデフォルトの選択肢にする）
 - 左側のペイン下部には、選択インスタンスを含むサンプルを選択するためのSliderを設置（サンプルは時間順で並び替える）。このSliderで選択されたサンプルのアノテーションを、中央のメイン画面で表示する
 - 中央のメイン画面は上3分の2と下3分の1で2分割する。上側には、左側のペインでクリック選択したインスタンスの、最初or真ん中or最後のサンプルのアノテーションを表示
-- サンプルのアノテーション表示は左右均等2分割し、左側にはLIDAR_TOP上に重ねて表示、右側には最もよく写っているカメラ画像上に重ねて表示する（nuscenes-devkitの`nusc.render_instance()`メソッドと同様の表示）。
-- 中央のメイン画面下側は左右2分割し、左側半分には、地図の画像（`$NUSCENES_DATAROOT/maps`直下の対応するpng）全体上に、Sample画面のEGO_POSEと同様にSceneのEgo pose全点を表示した上で、上側でアノテーションを表示しているサンプルのEgo poseは強調表示する
-- メイン画面下側の右側半分は、選択インスタンスを含む全サンプルのEgo poseの点を、地図の画像（`$NUSCENES_DATAROOT/maps`直下の対応するpng）上に点の集合として、点が存在する範囲のみを切り出して表示。上側でアノテーションを表示しているサンプルのEgo poseは強調表示する
+- サンプルのアノテーション表示は左右均等2分割し、左側には最もよく写っているカメラ画像上に重ねて表示、右側にはLIDAR_TOP上に重ねて表示する（nuscenes-devkitの`nusc.render_instance()`メソッドと同様の表示）。
+- 中央のメイン画面下側は左右2分割し、左側半分（EGO POSE (instance)）には、選択インスタンスを含む全サンプルのEgo poseの点を、地図の画像（`{map_set.dataroot}/maps`直下の対応するpng（`GET /maps/{location}/basemap` が配信））上に点の集合として、点が存在する範囲のみを切り出して表示。上側でアノテーションを表示しているサンプルのEgo poseは強調表示する
+- メイン画面下側の右側半分（EGO POSE (scene)）には、地図の画像（`{map_set.dataroot}/maps`直下の対応するpng（`GET /maps/{location}/basemap` が配信））全体上に、Sample画面のEGO_POSEと同様にSceneのEgo pose全点を表示した上で、上側でアノテーションを表示しているサンプルのEgo poseは強調表示する
 - 右側のペインに、左側のペインで選択したSampleの情報を表示（category_token, nbr_annotations等のAPIのフィールド情報、およびカテゴリ名）
 - 右側のペイン下部に`Annotations`ボタンを設置し、押すとSceneとInstanceでフィルタをかけた「Annotations」画面に別ウィンドウで遷移するようにする
 
 ### 4. Annotation
-- `Map Selection`プルダウンメニューで選択したMapに紐づくAnnotation情報を表示する
+- `Location`プルダウンメニューで選択したロケーションに紐づくAnnotation情報を表示する
 - 左側のペインにAnnotationの一覧をリスト表示。Instance画面から`Annotations`ボタンで遷移した場合はアノテーションのSample一覧を、それ以外の場合はアノテーションのInstance一覧をリスト表示する。クリックで特定のAnnotationを選択できるようにする
 - 左側のペイン上側にプルダウンメニューのSceneフィルタを設置し、リスト表示対象のInstanceを絞れるようにする。デフォルト値は最初のScene。Sample画面またはInstance画面から`Annotations`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
 - Sceneフィルタの下にSampleフィルタを設置（`Annotations`ボタンで遷移していない場合、フィルタなしをデフォルトの選択肢にする）。Sample画面から`Annotations`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
 - Sampleフィルタの下にInstanceフィルタを設置（`Annotations`ボタンで遷移していない場合、フィルタなしをデフォルトの選択肢にする）。Instance画面から`Annotations`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
-- 中央のメイン画面は上3分の2と下3分の1で2分割する。上側は左右2分割し、アノテーションを表示。左側にはLIDAR_TOP上に重ねて表示、右側には最もよく写っているカメラ画像上に重ねて表示する
-- 中央のメイン画面下側は左右均等2分割し、左側半分にはInstance画面と同様、地図の画像（`$NUSCENES_DATAROOT/maps`直下の対応するpng）全体上に、上側でアノテーションを表示しているサンプルのEgo poseを赤い点で表示
-- メイン画面下側の右側半分は、将来的なアノテーションツールのための予約スペース（現時点では何も表示なしでOK）
-- バウンディングボックスは将来的にこの画面で修正できることを想定（現時点では修正機能なしで表示だけでOK）
+- 中央のメイン画面はデフォルトで左列60%・右列40%に分け、各列を上下均等に2分割する（境界はドラッグで変更可能）
+- 左列は、上側に左ペインのSensorフィルタで選んだカメラ画像（BBoxの選択・移動時は最もよく写るカメラに自動切替）、下側に3D VIEW（Three.js）。どちらにもアノテーションを重ねて表示する
+- 右列は、上側にLIDAR_TOP（アノテーションを重ねて表示）、下側にEGO POSE。EGO POSEは地図の画像上にSceneのEgo pose全点を表示し、現在サンプルを強調する
+- バウンディングボックスはこの画面で編集・追加・削除できる。仕様は`design_document/frontend/Annotation.md`
 - 右側のペインに、左側のペインで選択したAnnotationの情報を表示（translation, rotation等のAPIのフィールド情報、およびカテゴリ名）
 
 ### 5. Map
-- `Map Selection`プルダウンメニューで選択したMapのアノテーション（Map expansion）を表示する
+- `Location`プルダウンメニューで選択したロケーションのアノテーション（Map expansion）を表示する
 - ポリゴンで表示するアノテーションは、drivable_area,road_segment,road_block,lane,lane_connector,carpark_area,stop_line,ped_crossing,walkway
 - ラインで表示するアノテーションは、road_divider,lane_divider
 - ポイントで表示するアノテーションはtraffic_light
 - これらのアノテーションのポリゴン、ライン、ポイントは、クリックできるようにする
 - 左側のペイン上側に、Map情報（version, canvas_edge等）を表示
 - 左側のペイン下側に、表示するアノテーションの種類のチェックボックスを配置。デフォルトではroad_segment,lane,road_divider,lane_divider,ped_crossingのみをチェックし、残りはチェックされていない状態にする
-- 中央のメイン画面に、地図の画像（`$NUSCENES_DATAROOT/maps`直下の対応するpng）上にアノテーションを重ねて表示し、マウスホイールで地図を拡大縮小できるようにする
+- 中央のメイン画面に、地図の画像（`{map_set.dataroot}/maps`直下の対応するpng（`GET /maps/{location}/basemap` が配信））上にアノテーションを重ねて表示し、マウスホイールで地図を拡大縮小できるようにする
 - アノテーションの凡例はUIコンポーネントとして地図とは別に置く
 - 右側のペインに、中央のメイン画面でクリックしたアノテーションの情報を表示（DBにおける各カラム情報＋ポリゴンなら面積。ラインなら長さ）
 
 ### 6. Sample&Map
-- `Map Selection`プルダウンメニューで選択したMapに紐づくSampleのセンサ画像（カメラまたはLiDARまたはRADER）上に、Mapのアノテーション（Map expansion）を重ねて表示する
+- `Location`プルダウンメニューで選択したロケーションに紐づくSampleのセンサ画像（カメラまたはLiDARまたはRADER）上に、Mapのアノテーション（Map expansion）を重ねて表示する
 - ポリゴン、ライン、ポイントで表示するアノテーションはMap画面と同じ
 - これらのアノテーションのポリゴン、ライン、ポイントは、クリックできるようにする
 - アノテーションの凡例はUIコンポーネントとして別に置く
@@ -161,12 +180,15 @@ Sample画面の点群・BBox等の可視性を管理する。
 - HTMLCanvas（2D Context）を使用する
 - マップ画像をベースレイヤーとしてCanvasに描画し、その上にEgo poseの点を描画する
 - ズーム・パン機能が必要な場合はtransformで対応する
+- waypointの配色は`config/settings.yml`の`waypoints.colors`で調整する（コードに色を直書きしない）。
+  役割（selected / unselected / current / start / end）ごとに色と不透明度を持ち、
+  Canvas系の全画面とDeck.gl系（Map / Sample&Map）で共有する
 
 ### LiDAR点群 + BBox描画（Sample/Instance/Annotation画面）
 - バックエンドの GET /api/v1/sensor-data/{token}/pointcloud で
   取得したJSON座標データをCanvasに描画する
 - BBoxはEgo座標系に変換してCanvasに2D投影して描画する
-- Three.jsやDeck.glは使用しない（Canvasで完結させる）
+- Three.jsやDeck.glは使用しない（Canvasで完結させる）。例外はAnnotation画面の3D VIEW（`AnnotationThreeView`）のみ
 
 ### カメラ画像 + BBox描画（Sample/Instance/Annotation/Sample&Map画面）
 - <img>タグの上にCanvas（position:absolute）を重ねてBBoxを描画する
@@ -221,7 +243,8 @@ tests/
 - コンポーネント内から直接fetchを呼ばない
   → api/ のTanStack Queryフックを経由する
 - LiDAR/カメラ描画にThree.jsを使わない
-  → Canvasで完結させる（Map/Sample&MapのみDeck.gl許可）
+  → Canvasで完結させる（Map/Sample&MapのみDeck.gl許可、
+    Annotation画面の3D VIEWのみThree.js許可）
 - フィルタのロック状態をコンポーネントのlocalStateで管理しない
   → navigationStoreで管理する
 
@@ -242,6 +265,58 @@ Instance 画面から遷移した場合（`lockSource === 'instance'`）は `use
 `drawBBoxesRef`（`useRef<(() => void) | null>`）に最新クロージャを保持し、
 `useEffect` から `imgRef.current?.complete` を確認して呼び出す。
 `useEffect` の依存配列に直接関数を含めると stale closure になるため、このパターンを採用。
+
+### Annotation 画面の Sample スライダー
+`components/sample/SampleSlider.tsx` を Sample 画面と共用する（両モードとも `Sample[]` を渡すため）。
+**連動先も配置もモードで変わる**:
+
+| | Sample フィルタ時（`lockSource !== 'instance'`） | Instance フィルタ時（`lockSource === 'instance'`） |
+|---|---|---|
+| 連動先 | Sample 選択そのもの（`selectedSampleToken`） | 中央の Sample リスト（`listSelectedSampleToken`） |
+| 配置 | **フィルタ欄の末尾**（Sensor と Instance リストの間） | フッター（ボタン群の上） |
+| 役割 | 絞り込み条件 | リストの走査 |
+
+Sample フィルタ時は Sample 選択が Instance 選択より上位であることを位置で示すためフィルタ欄に置く。
+フィルタ欄（`LeftPane` の `filter` = `p-3`）に入れると `SampleSlider` 側の `px-3 py-2` と
+二重になるので、`className=""` を渡して親の余白に任せる（`className` は任意 prop・既定は従来値）。
+フィルタ欄は編集中ガードに包まれているため、追加のガード無しで編集中は操作不可になる。
+
+index は state に持たず token から毎回導出する（`SamplePage` は `useState` + 同期ブロックを
+持つが、同期ずれの余地を作らないため踏襲しない）。
+
+### Annotation 画面の Sample 選択（ドロップダウン廃止・既定で先頭サンプル）
+Sample の選択手段は**スライダーだけ**にした（ドロップダウンと二重で冗長だったため）。
+これに伴い `effectiveSampleToken` から `lockedSampleToken` 優先を外している:
+
+```
+lockSource === 'instance' ? null : selectedSampleToken
+```
+
+Sample 画面から遷移したときの引き継ぎは `selectedSampleToken` の初期値
+（`lockedSampleToken ?? null`）が担うので成立し、以降はスライダーがそのまま効く。
+**Scene のロックは維持される**（別シーンを見たいときはタブを押し直す＝遷移時に unlock される）。
+`lockedSampleToken` を優先していた頃はスライダーを効かせるために `unlock()` していたが、
+ドロップダウンが無くなると「Scene が突然選択可能になる」だけの見えない副作用になるため撤回した。
+
+Sample フィルタ時は**既定で先頭サンプルを選ぶ**（中央ペインが空のまま始まらないように）。
+Scene 切り替え時も同様（リセット → 新シーンの先頭）。`useSamples` は `placeholderData` を
+持たず切り替え中は空配列になるので、旧シーンのサンプルを誤って選ぶことはない。
+
+### Annotation 画面でサンプルを変えたときのインスタンス選択
+選択中インスタンスが**新しいサンプルにも含まれるなら選択を維持**し、含まれなければ解除する。
+判定は `useSampleInstances` の結果（`instanceSummaries`）に対して行うが、この hook は
+`placeholderData` を持たずサンプル切り替え中は `undefined` になるため、
+**一覧が届くまで判定しない**（届く前に判定すると Sample 画面から引き継いだ選択まで消える）。
+
+該当アノテーションの選択は `selectedAnnotation` が `instance_token` から引き当てるので自動追従する。
+add モードでは `listSelectedInstanceToken` は null で、インスタンス選択は
+`editSession.draft.instance_token` 側に載っているため、この判定の影響を受けない。
+
+### Annotation 画面の Instance ドロップダウンは主役のときだけ描画する
+Instance フィルタは Instance 画面からの遷移でしか設定できず、それ以外では必ず
+「変更不可の ALL」になり縦を 1 段無駄に占有していた。`AnnotationFilter` の
+`instanceFilterMode` で出し分けている（外側が `space-y-2` の縦積みなので、
+消せば Sensor が自動的に 1 段繰り上がる）。
 
 ### Instance ドロップダウンのロック表示
 `instanceTokenLocked && selectedInstanceToken` かつ `instanceSummaries` が空の場合、

@@ -3,10 +3,11 @@ import { Group, Panel, Separator } from 'react-resizable-panels'
 import CameraImageCanvas from '@/components/common/CameraImageCanvas'
 import PointCloudCanvas from '@/components/common/PointCloudCanvas'
 import MapViewer from '@/components/map/MapViewer'
-import { apiFetch } from '@/api/client'
+import { mapGeoJSONQueryOptions } from '@/api/maps'
 import { useMapLayerStore, ALL_MAP_LAYERS } from '@/store/mapLayerStore'
+import { useViewerStore } from '@/store/viewerStore'
 import type { CalibratedSensor, EgoPosePoint, SensorDataMap } from '@/types/sensor'
-import type { GeoJSONFeatureCollection, GeoJSONMapFeature, MapLayer } from '@/types/map'
+import type { GeoJSONFeatureCollection, GeoJSONMapFeature, MapLayer, MapMeta } from '@/types/map'
 
 const H_SEP = 'h-1 bg-[#374151] hover:bg-blue-400 cursor-row-resize transition-colors'
 const V_SEP = 'w-1 bg-[#374151] hover:bg-blue-400 cursor-col-resize transition-colors'
@@ -18,6 +19,7 @@ interface SampleMapViewerProps {
   egoPose:             EgoPosePoint | undefined
   mapToken:            string | null
   location:            string | null
+  mapMeta:             MapMeta | null   // canvas_edge / GPS 原点（GET /maps 由来）
   onFeatureClick:      (feature: GeoJSONMapFeature, layer: MapLayer) => void
   selectedFeature?:    GeoJSONMapFeature | null
   selectedLayer?:      MapLayer | null
@@ -40,6 +42,7 @@ export default function SampleMapViewer({
   egoPose,
   mapToken,
   location,
+  mapMeta,
   onFeatureClick,
   selectedFeature,
   selectedLayer,
@@ -59,12 +62,11 @@ export default function SampleMapViewer({
 
   // 有効レイヤーの GeoJSON を並列フェッチ（MapViewer と同じキーのため TanStack Query がキャッシュ共有）
   const enabledLayers = useMapLayerStore((s) => s.enabledLayers)
+  const datasetId     = useViewerStore((s) => s.currentDatasetId)
   const results = useQueries({
     queries: ALL_MAP_LAYERS.map((layer) => ({
-      queryKey:  ['map-geojson', mapToken, layer] as const,
-      queryFn:   () => apiFetch<GeoJSONFeatureCollection>(`/maps/${mapToken}/geojson?layer=${layer}`),
-      enabled:   !!mapToken && enabledLayers.has(layer),
-      staleTime: 5 * 60 * 1000,
+      ...mapGeoJSONQueryOptions(datasetId ?? '', mapToken ?? '', layer),
+      enabled: !!mapToken && !!datasetId && enabledLayers.has(layer),
     })),
   })
   const mapLayerData = ALL_MAP_LAYERS
@@ -90,6 +92,7 @@ export default function SampleMapViewer({
               selectedFeature={selectedFeature ?? null}
               mapLayerData={mapLayerData}
               location={location}
+              mapMeta={mapMeta}
               className="w-full h-full"
             />
           ) : isLidar && sensorBrief ? (
@@ -122,6 +125,7 @@ export default function SampleMapViewer({
               <MapViewer
                 mapToken={mapToken}
                 location={location}
+                mapMeta={mapMeta}
                 onFeatureClick={onFeatureClick}
                 selectedFeature={selectedFeature ?? null}
                 selectedLayer={selectedLayer ?? null}

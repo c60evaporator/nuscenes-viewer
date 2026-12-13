@@ -167,17 +167,16 @@ export default function InstanceViewer({
       {/* 下 1/3: 地図 × 2 */}
       <Panel defaultSize={33}>
         <Group orientation="horizontal" className="h-full">
-          {/* 左: Scene全軌跡地図（現在 ego pose を強調） */}
+          {/* 左: クロップ地図（全インスタンス ego pose） */}
           <Panel defaultSize={50}>
             <div className="w-full h-full relative overflow-hidden">
-              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, background: 'rgba(0,0,0,0.55)', padding: '1px 4px', fontSize: 9, color: '#aaa', pointerEvents: 'none' }}>EGO POSE (scene)</div>
-              {location && currentEgoPose ? (
+              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, background: 'rgba(0,0,0,0.55)', padding: '1px 4px', fontSize: 9, color: '#aaa', pointerEvents: 'none' }}>EGO POSE (instance)</div>
+              {instanceEgoPoses.length > 0 ? (
                 <MapCanvas
                   location={location}
-                  egoPoses={sceneEgoPoses.length > 0 ? sceneEgoPoses : [currentEgoPose]}
-                  currentIndex={sceneEgoPoses.findIndex((p) => p.sample_token === sampleToken)}
+                  egoPoses={instanceEgoPoses}
+                  currentIndex={currentInstanceEgoPoseIndex}
                   showStartEnd={false}
-                  centerPoint={[currentEgoPose.translation[0], currentEgoPose.translation[1]]}
                   className="w-full h-full"
                 />
               ) : (
@@ -188,16 +187,17 @@ export default function InstanceViewer({
 
           <Separator className={V_SEP} />
 
-          {/* 右: クロップ地図（全インスタンス ego pose） */}
+          {/* 右: Scene全軌跡地図（現在 ego pose を強調） */}
           <Panel defaultSize={50}>
             <div className="w-full h-full relative overflow-hidden">
-              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, background: 'rgba(0,0,0,0.55)', padding: '1px 4px', fontSize: 9, color: '#aaa', pointerEvents: 'none' }}>EGO POSES (instance)</div>
-              {location && instanceEgoPoses.length > 0 ? (
+              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, background: 'rgba(0,0,0,0.55)', padding: '1px 4px', fontSize: 9, color: '#aaa', pointerEvents: 'none' }}>EGO POSE (scene)</div>
+              {currentEgoPose ? (
                 <MapCanvas
                   location={location}
-                  egoPoses={instanceEgoPoses}
-                  currentIndex={currentInstanceEgoPoseIndex}
+                  egoPoses={sceneEgoPoses.length > 0 ? sceneEgoPoses : [currentEgoPose]}
+                  currentIndex={sceneEgoPoses.findIndex((p) => p.sample_token === sampleToken)}
                   showStartEnd={false}
+                  centerPoint={[currentEgoPose.translation[0], currentEgoPose.translation[1]]}
                   className="w-full h-full"
                 />
               ) : (

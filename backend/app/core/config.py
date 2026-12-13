@@ -11,7 +11,13 @@ class Settings(BaseSettings):
     DEPLOY_ENV: str = "local"  # "local" or "aws"
     CLOUDFRONT_DATA_URL: str = ""  # Only used for AWS deployments, can be left empty for local development
     S3_DATA_BUCKET: str = ""  # Only used for AWS deployments, can be left empty for local development
-    NUSCENES_DATAROOT: str = "/data/nuscenes"  # Only used for local development, ignored in AWS deployments
+    # 全データセットの親ディレクトリ（コンテナ内の固定パス）。
+    # 個々のデータセット / マップセットの位置は datasets.dataroot / map_sets.dataroot が
+    # この直下からの相対パスで持つ（例: DATA_ROOT/nuscenes, DATA_ROOT/maps1）。
+    # ここにホスト側のパスが入ることは無い。ホスト側のどこをマウントするかは
+    # docker-compose の HOST_DATA_ROOT が決め、コンテナ内は常に /data に見える。
+    # local 環境専用（aws 環境では S3_DATA_BUCKET 側を使うため参照されない）。
+    DATA_ROOT: str = "/data"
     CORS_ORIGINS: list[str] = ["*"]
     DB_ECHO: bool = False
     APP_CONFIG_PATH: str = "/app/config/settings.yml"

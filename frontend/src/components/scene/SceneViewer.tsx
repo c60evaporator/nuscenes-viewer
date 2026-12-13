@@ -13,6 +13,8 @@ export default function SceneViewer({ sceneToken, location, allSceneTokens, onSc
   const { data: egoPoses } = useSceneEgoPoses(sceneToken)
   const { data: bgGroups } = useAllScenesEgoPoses(allSceneTokens ?? [])
 
+  // location 未選択時のみプレースホルダ。マップ未登録（basemap なし）でも
+  // MapCanvas は黒背景に軌跡を描けるのでそのまま描画する
   if (!location) {
     return (
       <div className="flex-1 flex items-center justify-center text-gray-400 text-sm">
@@ -29,7 +31,7 @@ export default function SceneViewer({ sceneToken, location, allSceneTokens, onSc
       centerPoint={null}
       fitToMap={true}
       backgroundEgoPoseGroups={bgGroups.map((g) => g.poses)}
-      waypointSizePx={WAYPOINTS.SCENE_WAYPOINT_SIZE}
+      waypointSizePx={WAYPOINTS.SIZES.scene}
       onBackgroundGroupClick={
         onSceneClick
           ? (i) => { if (bgGroups[i]) onSceneClick(bgGroups[i].token) }

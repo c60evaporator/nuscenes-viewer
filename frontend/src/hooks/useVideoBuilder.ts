@@ -12,6 +12,7 @@ import { sceneSensorDataQueryOptions } from '@/api/scenes'
 import { videoSensorImageQueryOptions, pointCloudQueryOptions } from '@/api/sensorData'
 import { sampleAnnotationsQueryOptions } from '@/api/samples'
 import { basemapQueryOptions } from '@/api/maps'
+import { useViewerStore } from '@/store/viewerStore'
 import {
   computeVideoLayout,
   drawVideoFrame,
@@ -22,6 +23,7 @@ import {
 import { createMediaRecorderEncoder, pickSupportedWebmMimeType } from '@/lib/videoEncoder'
 import type { Annotation } from '@/types/annotation'
 import type { CalibratedSensor, EgoPosePoint, PointCloud, SensorDataMap } from '@/types/sensor'
+import type { MapMeta } from '@/types/map'
 import type { Sample } from '@/types/scene'
 
 export interface VideoBuildInput {
@@ -33,6 +35,7 @@ export interface VideoBuildInput {
   calibSensorMap: Record<string, CalibratedSensor>
   egoPoses:       EgoPosePoint[]
   location:       string | null
+  mapMeta:        MapMeta | null   // canvas_edge / GPS 原点（GET /maps 由来）
 }
 
 export interface VideoBuildState {
@@ -68,6 +71,7 @@ async function runPool(
 
 export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) {
   const queryClient = useQueryClient()
+  const datasetId   = useViewerStore((s) => s.currentDatasetId)
   const [state, setState] = useState<VideoBuildState>(INITIAL_STATE)
   const cancelledRef = useRef(false)
   const encoderRef   = useRef<ReturnType<typeof createMediaRecorderEncoder> | null>(null)
@@ -117,7 +121,7 @@ export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) 
 
     const {
       sceneToken, samples, channels, fps,
-      maxImageSize = 640, calibSensorMap, egoPoses, location,
+      maxImageSize = 640, calibSensorMap, egoPoses, location, mapMeta,
     } = input
 
     try {
@@ -133,7 +137,7 @@ export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) 
 
       // シーン一括 sensor-data（フレームごとの API 呼び出しを 1 回に集約）
       const sceneSensorData = fetchChannels.length > 0
-        ? await queryClient.fetchQuery(sceneSensorDataQueryOptions(sceneToken, fetchChannels))
+        ? await queryClient.fetchQuery(sceneSensorDataQueryOptions(datasetId ?? '', sceneToken, fetchChannels))
         : []
       if (cancelledRef.current) return
       const briefsBySample = new Map<string, SensorDataMap>(
@@ -145,8 +149,10 @@ export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) 
         channels.includes('EGO_POSE') ||
         dataChannels.some((c) => c === 'LIDAR_TOP' || c.startsWith('RADAR_'))
       let basemap: ImageBitmap | null = null
-      if (needsBasemap && location) {
-        basemap = await queryClient.fetchQuery(basemapQueryOptions(location)).catch(() => null)
+      if (needsBasemap && location && datasetId) {
+        basemap = await queryClient
+          .fetchQuery(basemapQueryOptions(datasetId, location))
+          .catch(() => null)
       }
       if (cancelledRef.current) return
 
@@ -163,7 +169,7 @@ export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) 
       for (const sample of samples) {
         tasks.push(async () => {
           try {
-            const anns = await queryClient.fetchQuery(sampleAnnotationsQueryOptions(sample.token))
+            const anns = await queryClient.fetchQuery(sampleAnnotationsQueryOptions(datasetId ?? '', sample.token))
             annotationsBySample.set(sample.token, anns)
           } catch {
             failed++
@@ -180,7 +186,7 @@ export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) 
             tasks.push(async () => {
               try {
                 const bmp = await queryClient.fetchQuery(
-                  videoSensorImageQueryOptions(brief.token, maxImageSize),
+                  videoSensorImageQueryOptions(datasetId ?? '', brief.token, maxImageSize),
                 )
                 imagesByToken.set(brief.token, bmp)
                 bitmapsRef.current.push(bmp)
@@ -197,7 +203,7 @@ export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) 
             tasks.push(async () => {
               try {
                 const pc = await queryClient.fetchQuery(
-                  pointCloudQueryOptions(brief.token, refToken),
+                  pointCloudQueryOptions(datasetId ?? '', brief.token, refToken),
                 )
                 pointCloudsByToken.set(brief.token, pc)
               } catch {
@@ -246,7 +252,7 @@ export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) 
         return
       }
 
-      const mfc: VideoFrameContext = { layout, calibSensorMap, egoPoses, basemap, location }
+      const mfc: VideoFrameContext = { layout, calibSensorMap, egoPoses, basemap, mapMeta }
 
       const encoder = createMediaRecorderEncoder()
       encoderRef.current = encoder
@@ -327,7 +333,7 @@ export function useVideoBuilder(canvasRef: RefObject<HTMLCanvasElement | null>) 
     } finally {
       runningRef.current = false
     }
-  }, [queryClient, canvasRef, releaseResources])
+  }, [queryClient, canvasRef, releaseResources, datasetId])
 
   return { state, start, cancel, reset }
 }

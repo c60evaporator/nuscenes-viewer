@@ -39,7 +39,8 @@ export default function SensorCell({
   const renderContent = () => {
     // ── EGO_POSE ───────────────────────────────────────────────────────────
     if (channel === 'EGO_POSE') {
-      if (!location) return <Placeholder text="No Map" />
+      // basemap が無くても軌跡だけは描く（MapCanvas 側でフォールバック）
+      if (egoPoses.length === 0) return <Placeholder text="No Ego Pose" />
       const currentIndex = sampleToken
         ? egoPoses.findIndex((p) => p.sample_token === sampleToken)
         : -1

@@ -63,5 +63,30 @@ annotation:
     max_deviation: 1.0  # priorからの最大許容乖離 (m)
 
 waypoints:
-  scene_waypoint_size: 6.0   # Scene画面のwaypointの表示サイズ（点の半径px、地図画像幅3000px基準。Start/Endは1.5倍）
-  sample_waypoint_size: 4.0  # Sample画面、Instance画面、Annotation画面のwaypointの表示サイズ（点の半径px、地図画像幅3000px基準）
+  # waypointの表示サイズ（点の半径px、地図画像幅3000px基準）
+  sizes:
+    scene:  6.0   # Scene画面（Start/Endは1.5倍）
+    sample: 4.0   # Sample画面、Instance画面、Annotation画面（現在サンプルの強調点は2倍）
+  # waypoint（Ego poseの点と軌跡線）の配色。
+  # Scene / Sample / Instance / Annotation / Map / Sample&Map / 動画出力で共有する
+  #   color        : #RRGGBB（色相と濃さ）
+  #   dot_opacity  : 点の不透明度 0.0（透明）〜 1.0（不透明）
+  #   line_opacity : 軌跡線の不透明度。線を描かない役割（current/start/end）では省略可
+  colors:
+    selected:      # 選択中sceneの軌跡（濃い青）
+      color:        "#1E6FD9"
+      dot_opacity:  0.95
+      line_opacity: 0.70
+    unselected:    # 選択されていないsceneの軌跡（薄い青。Scene画面のみ表示）
+      color:        "#8FB8E8"
+      dot_opacity:  0.50
+      line_opacity: 0.35
+    current:       # 現在サンプルの強調点（Sample / Instance / Annotation）
+      color:        "#FF4444"
+      dot_opacity:  1.0
+    start:         # Start点とラベル背景
+      color:        "#44FF88"
+      dot_opacity:  1.0
+    end:           # End点とラベル背景
+      color:        "#FFAA44"
+      dot_opacity:  1.0

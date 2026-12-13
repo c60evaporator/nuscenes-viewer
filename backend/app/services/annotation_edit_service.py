@@ -14,6 +14,7 @@ async def create_chain_modify(
     target_token: str,
     field: str,
     new_value: str | None,
+    dataset_id: str,
 ) -> None:
     """隣接アノテーション (target_token) の prev / next を new_value に書き換える.
 
@@ -33,15 +34,16 @@ async def create_chain_modify(
     edit_repo = AnnotationEditRepository(db)
 
     # 既存 SampleAnnotation かチェック
-    base = await ann_repo.get_raw_by_token(target_token)
+    base = await ann_repo.get_raw_by_token(target_token, dataset_id)
     if base is not None:
-        existing_modify = await edit_repo.get_modify_by_base(target_token)
+        existing_modify = await edit_repo.get_modify_by_base(target_token, dataset_id)
         if existing_modify is None:
-            # 新規 modify edit を作成
+            # 新規 modify edit を作成（dataset_id は編集元 SampleAnnotation から引き継ぐ）
             kwargs = {
                 'base_token':     target_token,
                 'sample_token':   base.sample_token,
                 'instance_token': base.instance_token,
+                'dataset_id':     base.dataset_id,
             }
             if field == 'prev':
                 kwargs['prev'] = new_value
@@ -57,7 +59,7 @@ async def create_chain_modify(
         return
 
     # add edit を探して直接更新
-    add_edit = await edit_repo.get_add_by_token(target_token)
+    add_edit = await edit_repo.get_add_by_token(target_token, dataset_id)
     if add_edit is not None:
         await edit_repo.update_chain(add_edit, field, new_value)
         return

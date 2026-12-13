@@ -11,6 +11,8 @@ interface AddSceneModalProps {
   onClose:           () => void
   validLocations:    Set<string>
   validSensorTokens: Set<string>
+  /** マップ未紐付けデータセットでは location の事前チェックを行わない */
+  skipLocationCheck: boolean
   refReady:          boolean   // 参照データ（location/sensor）ロード完了フラグ
   onImported:        (result: SceneImportResult) => void
 }
@@ -30,6 +32,7 @@ export default function AddSceneModal({
   onClose,
   validLocations,
   validSensorTokens,
+  skipLocationCheck,
   refReady,
   onImported,
 }: AddSceneModalProps) {
@@ -74,6 +77,7 @@ export default function AddSceneModal({
       const res = await validateImportFolder(files, {
         validLocations,
         validSensorTokens,
+        skipLocationCheck,
         onProgress: (label) => setProgress(label),
       })
       setPerFile(res.perFile)
@@ -250,6 +254,13 @@ function ImportSummary({ result }: { result: SceneImportResult }) {
   return (
     <div className="font-mono text-xs">
       <p className="text-green-700 font-semibold mb-1">✅ Import complete</p>
+      {result.warnings.length > 0 && (
+        <ul className="mb-2 rounded border border-yellow-300 bg-yellow-50 p-2 text-yellow-800 space-y-0.5">
+          {result.warnings.map((w, i) => (
+            <li key={i}>⚠️ {w}</li>
+          ))}
+        </ul>
+      )}
       <p className="mb-2">
         Added scenes: {result.imported_counts['scenes'] ?? names.length}
         {range && <><br />{'  '}{range}</>}

@@ -13,6 +13,7 @@ import { useLogsByLocation } from '@/api/logs'
 import { useSamples, useSampleSensorData } from '@/api/samples'
 import { useCalibratedSensors } from '@/api/sensors'
 import { useMapByLocation } from '@/api/maps'
+import { useMapUnavailableNotice } from '@/lib/mapAvailability'
 import { useViewerStore } from '@/store/viewerStore'
 import { useNavigationStore } from '@/store/navigationStore'
 import { getSampleEgoPose } from '@/lib/egoPoseUtils'
@@ -29,6 +30,7 @@ const DEFAULT_CHANNEL = 'CAM_FRONT'
 
 export default function SampleMapPage({ activeTab, onTabChange }: SampleMapPageProps) {
   const currentMapLocation = useViewerStore((s) => s.currentMapLocation)
+  const currentDatasetId   = useViewerStore((s) => s.currentDatasetId)
   const currentSampleToken = useViewerStore((s) => s.currentSampleToken)
   const setSample          = useViewerStore((s) => s.setSample)
   const lockedSceneToken   = useNavigationStore((s) => s.lockedSceneToken)
@@ -52,6 +54,19 @@ export default function SampleMapPage({ activeTab, onTabChange }: SampleMapPageP
       .filter((s) => locationLogTokens.has(s.log_token))
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [scenesData, locationLogTokens])
+
+  // データセット変更時にリセット（派生 state）
+  // 前データセットの scene/sample token とフィーチャーは新データセットに存在しないため、
+  // ロックの有無に関わらず必ずリセットする
+  const [prevDatasetId, setPrevDatasetId] = useState(currentDatasetId)
+  if (prevDatasetId !== currentDatasetId) {
+    setPrevDatasetId(currentDatasetId)
+    setSelectedSceneToken(null)
+    setSelectedChannel(DEFAULT_CHANNEL)
+    setSelectedFeature(null)
+    setSelectedLayer(null)
+    setSample(null)
+  }
 
   // 初期 Scene の設定（派生 state）
   const sceneInitKey = `${lockedSceneToken ?? ''}-${locationScenes.map((s) => s.token).join(',')}`
@@ -107,6 +122,8 @@ export default function SampleMapPage({ activeTab, onTabChange }: SampleMapPageP
 
   // Map メタ
   const { data: mapMeta } = useMapByLocation(currentMapLocation)
+  // マップが無い場合はセンサー画像だけ表示し、理由をバナーで知らせる
+  const mapNotice = useMapUnavailableNotice(currentMapLocation)
 
   const handleFeatureClick = (feature: GeoJSONMapFeature, layer: MapLayer) => {
     setSelectedFeature(feature)
@@ -156,19 +173,27 @@ export default function SampleMapPage({ activeTab, onTabChange }: SampleMapPageP
         </RightPane>
       }
     >
-      <SampleMapViewer
-        selectedChannel={selectedChannel}
-        sampleDataMap={sensorDataMap ?? {}}
-        calibSensorMap={calibSensorMap}
-        egoPose={currentEgoPose}
-        mapToken={mapMeta?.token ?? null}
-        location={currentMapLocation}
-        onFeatureClick={handleFeatureClick}
-        selectedFeature={selectedFeature}
-        selectedLayer={selectedLayer}
-        egoPoses={egoPoses ?? []}
-        currentSampleToken={currentSampleToken}
-      />
+      {mapNotice && (
+        <div className="flex-shrink-0 bg-yellow-900/40 text-yellow-200 text-xs px-2 py-1">
+          {mapNotice}
+        </div>
+      )}
+      <div className="flex-1 min-h-0">
+        <SampleMapViewer
+          selectedChannel={selectedChannel}
+          sampleDataMap={sensorDataMap ?? {}}
+          calibSensorMap={calibSensorMap}
+          egoPose={currentEgoPose}
+          mapToken={mapMeta?.token ?? null}
+          location={currentMapLocation}
+          mapMeta={mapMeta ?? null}
+          onFeatureClick={handleFeatureClick}
+          selectedFeature={selectedFeature}
+          selectedLayer={selectedLayer}
+          egoPoses={egoPoses ?? []}
+          currentSampleToken={currentSampleToken}
+        />
+      </div>
     </MainLayout>
   )
 }

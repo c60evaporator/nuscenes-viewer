@@ -13,4 +13,5 @@ export interface SceneImportResult {
   imported_counts:   Record<string, number>   // {"scenes":12,"samples":480,...}
   added_scene_names: string[]                  // ["scene-0646", ...] サマリ表示用
   errors:            ImportErrorItem[]
+  warnings:          string[]                  // 例: マップ未紐付けによる location 検証スキップ
 }

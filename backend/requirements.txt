@@ -1,6 +1,6 @@
 pandas
 Pillow>=10.0.0
-sqlalchemy
+sqlalchemy[asyncio]>=2.0,<2.2
 geoalchemy2
 shapely
 pyproj

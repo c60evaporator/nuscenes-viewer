@@ -8,8 +8,11 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useLogs } from '@/api/logs'
+import { useDatasets, useHasMapSet } from '@/api/datasets'
+import { basemapQueryOptions } from '@/api/maps'
 import { useViewerStore } from '@/store/viewerStore'
 import { useNavigationStore } from '@/store/navigationStore'
+import HamburgerMenu from './HamburgerMenu'
 
 import SceneIcon      from '@/assets/icons/scene.svg?react'
 import SampleIcon     from '@/assets/icons/sample.svg?react'
@@ -22,6 +25,11 @@ export type TabId = 'scene' | 'sample' | 'instance' | 'annotation' | 'map' | 'sa
 
 const ACTIVE_COLOR   = '#4A90D9'
 const INACTIVE_COLOR = '#ffffff'
+const DISABLED_COLOR = '#6b7280'
+
+/** マップ一式（map_set）が紐付いていないと使えないタブ */
+const MAP_TABS: TabId[] = ['map', 'sample-map']
+const NO_MAP_HINT = 'このデータセットにはマップが登録されていません'
 
 export const TABS: {
   id:    TabId
@@ -44,11 +52,21 @@ interface HeaderProps {
 export default function Header({ activeTab, onTabChange }: HeaderProps) {
   const queryClient        = useQueryClient()
   const { data: logsData } = useLogs({ limit: 500 })
+  const { data: datasetsData } = useDatasets()
+  // null = まだ判定できない（データセット未選択 / 一覧ロード中）
+  const hasMapSet          = useHasMapSet()
+  const currentDatasetId   = useViewerStore(s => s.currentDatasetId)
+  const setDataset         = useViewerStore(s => s.setDataset)
   const currentMapLocation = useViewerStore(s => s.currentMapLocation)
   const setMapLocation     = useViewerStore(s => s.setMapLocation)
   const unlock             = useNavigationStore(s => s.unlock)
 
-  // ユニーク location 一覧
+  const datasets = useMemo(() => datasetsData?.items ?? [], [datasetsData])
+  // マップ未紐付けが確定したときだけ Map / Sample&Map を無効化する
+  // （null = ロード中に一瞬 disabled になるのを避ける）
+  const noMapSet = hasMapSet === false
+
+  // location は logs の属性であり map_set の有無とは独立（マップなしでも選択できる）
   const locations = useMemo(
     () => [...new Set((logsData?.items ?? []).map(l => l.location))].sort(),
     [logsData],
@@ -57,17 +75,17 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
   const handleLocationChange = useCallback((location: string) => {
     setMapLocation(location)
     unlock()
-    queryClient.prefetchQuery({
-      queryKey: ['basemap', location],
-      queryFn: async () => {
-        const res = await fetch(`/api/v1/maps/${location}/basemap`)
-        if (!res.ok) throw new Error('basemap fetch failed')
-        const blob = await res.blob()
-        return createImageBitmap(blob)
-      },
-      staleTime: Infinity,
-    })
-  }, [setMapLocation, unlock, queryClient])
+    if (currentDatasetId) {
+      queryClient.prefetchQuery(basemapQueryOptions(currentDatasetId, location))
+    }
+  }, [setMapLocation, unlock, queryClient, currentDatasetId])
+
+  // 初期データセットを自動選択
+  useEffect(() => {
+    if (!currentDatasetId && datasets.length > 0) {
+      setDataset(datasets[0].id)
+    }
+  }, [datasets, currentDatasetId, setDataset])
 
   // データ取得後に初期 location をセット（プリフェッチも実行）
   useEffect(() => {
@@ -76,21 +94,29 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
     }
   }, [locations, currentMapLocation, handleLocationChange])
 
+  // マップなしデータセットに切り替わったら Map 系タブから離脱する
+  useEffect(() => {
+    if (noMapSet && MAP_TABS.includes(activeTab)) {
+      onTabChange('scene')
+    }
+  }, [noMapSet, activeTab, onTabChange])
+
   const handleTabChange = (tab: TabId) => {
     unlock()
     onTabChange(tab)
   }
 
   return (
-    <header className="flex items-center h-12 bg-black px-3 gap-4 flex-shrink-0">
-      {/* Map Selection プルダウン */}
+    // relative + z-50: ハンバーガーメニューを地図やセンサー画像の上に重ねるため
+    <header className="relative z-50 flex items-center h-12 bg-black px-3 gap-3 flex-shrink-0">
+      {/* Location プルダウン（logs 由来。マップの有無に関わらず常に有効） */}
       <div className="flex-shrink-0 w-48">
         <Select
           value={currentMapLocation ?? ''}
           onValueChange={handleLocationChange}
         >
           <SelectTrigger className="h-8 text-xs bg-gray-800 border-gray-600 text-white">
-            <SelectValue placeholder="Map Selection" />
+            <SelectValue placeholder="Location" />
           </SelectTrigger>
           <SelectContent>
             {locations.map(loc => (
@@ -105,13 +131,16 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
       {/* タブ */}
       <nav className="flex items-center gap-1">
         {TABS.map(({ id, label, Icon }) => {
+          const disabled = MAP_TABS.includes(id) && noMapSet
           const isActive = activeTab === id
-          const color    = isActive ? ACTIVE_COLOR : INACTIVE_COLOR
+          const color    = disabled ? DISABLED_COLOR : isActive ? ACTIVE_COLOR : INACTIVE_COLOR
           return (
             <button
               key={id}
               onClick={() => handleTabChange(id)}
-              className="flex flex-col items-center px-3 py-1 rounded transition-colors gap-0.5"
+              disabled={disabled}
+              title={disabled ? NO_MAP_HINT : undefined}
+              className="flex flex-col items-center px-3 py-1 rounded transition-colors gap-0.5 disabled:cursor-not-allowed"
             >
               <Icon
                 width={22}
@@ -128,6 +157,11 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
           )
         })}
       </nav>
+
+      {/* ハンバーガーメニュー（右端） */}
+      <div className="ml-auto flex-shrink-0">
+        <HamburgerMenu />
+      </div>
     </header>
   )
 }

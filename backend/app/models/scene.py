@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import String, Integer, BigInteger, Boolean, ForeignKey, Text
+from sqlalchemy import String, Integer, BigInteger, Boolean, ForeignKey, Index, Text
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from app.db.base import Base
 
@@ -11,8 +11,18 @@ if TYPE_CHECKING:
 class Log(Base):
     """走行ログ（場所・車両・日付等のメタ情報）"""
     __tablename__ = "logs"
+    __table_args__ = (
+        # location フィルタをデータセット内で絞り込むための複合インデックス
+        Index("ix_logs_dataset_location", "dataset_id", "location"),
+    )
     # Columns
     token:        Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id:   Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     logfile:      Mapped[str] = mapped_column(String, nullable=False)
     vehicle:      Mapped[str] = mapped_column(String, nullable=False)
     date_captured: Mapped[str] = mapped_column(String, nullable=False)
@@ -27,13 +37,23 @@ class Log(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
- 
- 
+
+
 class Scene(Base):
     """シーン（約20秒の走行シーケンス）"""
     __tablename__ = "scenes"
+    __table_args__ = (
+        # log フィルタをデータセット内で絞り込むための複合インデックス
+        Index("ix_scenes_dataset_log_token", "dataset_id", "log_token"),
+    )
     # Columns
     token:       Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id:  Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     # RESTRICT FK の参照チェックと log フィルタ検索のため index=True
     log_token:   Mapped[str] = mapped_column(
         ForeignKey("logs.token", ondelete="RESTRICT"), nullable=False, index=True
@@ -54,13 +74,23 @@ class Scene(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
- 
- 
+
+
 class Sample(Base):
     """サンプル（キーフレーム、約0.5秒間隔）"""
     __tablename__ = "samples"
+    __table_args__ = (
+        # scene 内サンプル取得をデータセット内で絞り込むための複合インデックス
+        Index("ix_samples_dataset_scene_token", "dataset_id", "scene_token"),
+    )
     # Columns
     token:       Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属データセット（書き込み経路が必ず明示的に指定する。server_default は付けない）
+    dataset_id:  Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token（名前空間化前）。生成系レコードは NULL
+    source_token: Mapped[str | None] = mapped_column(String, nullable=True)
     scene_token: Mapped[str] = mapped_column(
         ForeignKey("scenes.token", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -89,4 +119,3 @@ class Sample(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
- 

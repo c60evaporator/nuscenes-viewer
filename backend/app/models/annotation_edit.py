@@ -32,6 +32,12 @@ class AnnotationEdit(Base):
     __tablename__ = "annotation_edits"
     # ── 識別 ──
     token:          Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属データセット (呼び出し元が明示的に指定する。server_default は付けない)
+    dataset_id:     Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token (名前空間化前)。本テーブルは生成系のため通常は NULL
+    source_token:   Mapped[str | None] = mapped_column(String, nullable=True)
     # 元 SampleAnnotation への参照 (modify/delete の場合は必須, add の場合は NULL)
     base_token:     Mapped[str | None] = mapped_column(
         ForeignKey("sample_annotations.token", ondelete="SET NULL"),
@@ -94,6 +100,12 @@ class InstanceEdit(Base):
     __tablename__ = "instance_edits"
 
     token:          Mapped[str] = mapped_column(String, primary_key=True)
+    # 所属データセット (呼び出し元が明示的に指定する。server_default は付けない)
+    dataset_id:     Mapped[str] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 元データセットでの token (名前空間化前)。本テーブルは生成系のため通常は NULL
+    source_token:   Mapped[str | None] = mapped_column(String, nullable=True)
     category_token: Mapped[str] = mapped_column(
         ForeignKey("categories.token", ondelete="RESTRICT"),
         nullable=False,

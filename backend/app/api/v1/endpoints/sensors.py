@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.converters.sensor import SensorConverter
 from app.core.config import settings
-from app.dependencies import get_db
+from app.dependencies import CurrentDataset, get_db
 from app.repositories.sensor import SensorRepository
 from app.schemas.common import PaginatedResponse
 from app.schemas.sensor import (
@@ -26,11 +26,12 @@ router = APIRouter(tags=["sensors"])
 
 @router.get("/sensors", response_model=PaginatedResponse[SensorResponse])
 async def list_sensors(
+    dataset: CurrentDataset,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
-    total, sensors = await SensorRepository(db).get_all_sensors(limit, offset)
+    total, sensors = await SensorRepository(db).get_all_sensors(dataset.id, limit, offset)
     return PaginatedResponse(
         total=total, limit=limit, offset=offset,
         items=[SensorConverter.to_sensor_response(s) for s in sensors],
@@ -38,8 +39,12 @@ async def list_sensors(
 
 
 @router.get("/sensors/{token}", response_model=SensorResponse)
-async def get_sensor(token: str, db: AsyncSession = Depends(get_db)):
-    sensor = await SensorRepository(db).get_sensor_by_token(token)
+async def get_sensor(
+    token: str,
+    dataset: CurrentDataset,
+    db: AsyncSession = Depends(get_db),
+):
+    sensor = await SensorRepository(db).get_sensor_by_token(token, dataset.id)
     if not sensor:
         raise HTTPException(status_code=404, detail="Sensor not found")
     return SensorConverter.to_sensor_response(sensor)
@@ -52,11 +57,14 @@ async def get_sensor(token: str, db: AsyncSession = Depends(get_db)):
     response_model=PaginatedResponse[CalibratedSensorResponse],
 )
 async def list_calibrated_sensors(
+    dataset: CurrentDataset,
     limit: int = Query(50, ge=1, le=99999),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
-    total, css = await SensorRepository(db).get_all_calibrated_sensors(limit, offset)
+    total, css = await SensorRepository(db).get_all_calibrated_sensors(
+        dataset.id, limit, offset
+    )
     return PaginatedResponse(
         total=total, limit=limit, offset=offset,
         items=[SensorConverter.to_calibrated_sensor_response(cs) for cs in css],
@@ -64,8 +72,12 @@ async def list_calibrated_sensors(
 
 
 @router.get("/calibrated-sensors/{token}", response_model=CalibratedSensorResponse)
-async def get_calibrated_sensor(token: str, db: AsyncSession = Depends(get_db)):
-    cs = await SensorRepository(db).get_calibrated_sensor_by_token(token)
+async def get_calibrated_sensor(
+    token: str,
+    dataset: CurrentDataset,
+    db: AsyncSession = Depends(get_db),
+):
+    cs = await SensorRepository(db).get_calibrated_sensor_by_token(token, dataset.id)
     if not cs:
         raise HTTPException(status_code=404, detail="CalibratedSensor not found")
     return SensorConverter.to_calibrated_sensor_response(cs)
@@ -75,11 +87,12 @@ async def get_calibrated_sensor(token: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/ego-poses", response_model=PaginatedResponse[EgoPoseResponse])
 async def list_ego_poses(
+    dataset: CurrentDataset,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
-    total, poses = await SensorRepository(db).get_all_ego_poses(limit, offset)
+    total, poses = await SensorRepository(db).get_all_ego_poses(dataset.id, limit, offset)
     return PaginatedResponse(
         total=total, limit=limit, offset=offset,
         items=[SensorConverter.to_ego_pose_response(p) for p in poses],
@@ -87,8 +100,12 @@ async def list_ego_poses(
 
 
 @router.get("/ego-poses/{token}", response_model=EgoPoseResponse)
-async def get_ego_pose(token: str, db: AsyncSession = Depends(get_db)):
-    pose = await SensorRepository(db).get_ego_pose_by_token(token)
+async def get_ego_pose(
+    token: str,
+    dataset: CurrentDataset,
+    db: AsyncSession = Depends(get_db),
+):
+    pose = await SensorRepository(db).get_ego_pose_by_token(token, dataset.id)
     if not pose:
         raise HTTPException(status_code=404, detail="EgoPose not found")
     return SensorConverter.to_ego_pose_response(pose)
@@ -97,8 +114,12 @@ async def get_ego_pose(token: str, db: AsyncSession = Depends(get_db)):
 # ── SampleData ego-pose ───────────────────────────────────────────────────────
 
 @router.get("/sensor-data/{token}/ego-pose", response_model=EgoPoseResponse)
-async def get_sensor_data_ego_pose(token: str, db: AsyncSession = Depends(get_db)):
-    pose = await SensorRepository(db).get_ego_pose_by_sample_data_token(token)
+async def get_sensor_data_ego_pose(
+    token: str,
+    dataset: CurrentDataset,
+    db: AsyncSession = Depends(get_db),
+):
+    pose = await SensorRepository(db).get_ego_pose_by_sample_data_token(token, dataset.id)
     if not pose:
         raise HTTPException(status_code=404, detail="EgoPose not found")
     return SensorConverter.to_ego_pose_response(pose)
@@ -125,6 +146,7 @@ def _downscale_image(data: bytes, fileformat: str, max_size: int) -> bytes:
 @router.get("/sensor-data/{token}/image")
 async def get_sensor_data_image(
     token: str,
+    dataset: CurrentDataset,
     max_size: int | None = Query(None, ge=64, le=4096, description="画像の長辺の最大px（縮小して転送量を削減）"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -132,17 +154,17 @@ async def get_sensor_data_image(
 
     max_size はローカル配信時のみ有効（aws 環境では CloudFront URL の原本配信となり無視される）。
     """
-    sd = await SensorRepository(db).get_sample_data_by_token(token)
+    sd = await SensorRepository(db).get_sample_data_by_token(token, dataset.id)
     if not sd:
         raise HTTPException(status_code=404, detail="SampleData not found")
     if sd.fileformat.lower() not in _IMAGE_FORMATS:
         raise HTTPException(status_code=400, detail=f"Not an image: {sd.fileformat}")
 
     if settings.DEPLOY_ENV == "aws":
-        return JSONResponse({"url": get_cloudfront_url(sd.filename)})
+        return JSONResponse({"url": get_cloudfront_url(dataset.dataroot, sd.filename)})
 
     try:
-        data = read_file(sd.filename)
+        data = read_file(dataset.dataroot, sd.filename)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Image file not found")
 
@@ -162,17 +184,18 @@ async def get_sensor_data_image(
 @router.get("/sensor-data/{token}/pointcloud")
 async def get_sensor_data_pointcloud(
     token: str,
+    dataset: CurrentDataset,
     ref_sensor_token: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
 ):
-    sd = await SensorRepository(db).get_sample_data_by_token(token)
+    sd = await SensorRepository(db).get_sample_data_by_token(token, dataset.id)
     if not sd:
         raise HTTPException(status_code=404, detail="SampleData not found")
 
     # ── LiDAR（.pcd.bin）──────────────────────────────────────────
     if sd.filename.endswith(".pcd.bin"):
         try:
-            data = read_file(sd.filename)
+            data = read_file(dataset.dataroot, sd.filename)
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Pointcloud file not found")
         pts = np.frombuffer(data, dtype=np.float32).reshape(-1, 5)
@@ -182,13 +205,13 @@ async def get_sensor_data_pointcloud(
     # ── RADAR（.pcd）──────────────────────────────────────────────
     if sd.filename.endswith(".pcd") and sd.fileformat.lower() == "pcd":
         try:
-            data = read_file(sd.filename)
+            data = read_file(dataset.dataroot, sd.filename)
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Pointcloud file not found")
         points = _parse_pcd_bytes(data)  # ← bytes版に変更
         if ref_sensor_token and points:
             points = await _transform_to_ref_sensor(
-                points, sd.calibrated_sensor_token, ref_sensor_token, db,
+                points, sd.calibrated_sensor_token, ref_sensor_token, dataset.id, db,
             )
         return {"points": points, "num_points": len(points)}
 
@@ -211,11 +234,13 @@ async def _transform_to_ref_sensor(
     points:           list[list[float]],
     src_sensor_token: str,
     ref_sensor_token: str,
+    dataset_id:       str,
     db:               AsyncSession,
 ) -> list[list[float]]:
     """点群を src センサー座標系から ref センサー座標系に変換する（RADAR → LIDAR_TOP）"""
-    src_cs = await SensorRepository(db).get_calibrated_sensor_by_token(src_sensor_token)
-    ref_cs = await SensorRepository(db).get_calibrated_sensor_by_token(ref_sensor_token)
+    repo   = SensorRepository(db)
+    src_cs = await repo.get_calibrated_sensor_by_token(src_sensor_token, dataset_id)
+    ref_cs = await repo.get_calibrated_sensor_by_token(ref_sensor_token, dataset_id)
     if not src_cs or not ref_cs:
         return points
 

@@ -45,6 +45,12 @@ export interface ValidateResult {
 export interface ValidateOptions {
   validLocations:    Set<string>
   validSensorTokens: Set<string>
+  /**
+   * マップ未紐付けデータセットでは照合先の location が無いため検証をスキップする。
+   * これは UX 向上のための事前チェックであり、最終的な検証はバックエンドが
+   * dataset.map_set_id を見て行う。
+   */
+  skipLocationCheck?: boolean
   onProgress?:       (label: string) => void
 }
 
@@ -68,7 +74,7 @@ export async function validateImportFolder(
   fileList: FileList | File[],
   opts: ValidateOptions,
 ): Promise<ValidateResult> {
-  const { validLocations, validSensorTokens, onProgress } = opts
+  const { validLocations, validSensorTokens, skipLocationCheck, onProgress } = opts
 
   const files = Array.from(fileList)
   const byName = new Map<string, File>()
@@ -121,9 +127,11 @@ export async function validateImportFolder(
     if (pf) { pf.ok = false; pf.error = message }
   }
 
-  // log.location ∈ validLocations
-  const badLog = logs.find((l) => !l.location || !validLocations.has(l.location))
-  if (badLog) markError('log.json', `未知の location: ${badLog.location ?? '(なし)'}`)
+  // log.location ∈ validLocations（マップ未紐付け時はスキップ）
+  if (!skipLocationCheck) {
+    const badLog = logs.find((l) => !l.location || !validLocations.has(l.location))
+    if (badLog) markError('log.json', `未知の location: ${badLog.location ?? '(なし)'}`)
+  }
 
   // sample.scene_token ∈ scene.json tokens
   const badSample = samples.find((s) => !s.scene_token || !sceneTokens.has(s.scene_token))

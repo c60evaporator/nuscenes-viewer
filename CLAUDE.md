@@ -209,11 +209,11 @@ project-root/
 ## Frontend
 - 描画:      Deck.gl 9.x
 - UI:        React 19 + TypeScript 5.x + Vite 6.x
-- スタイル:  Tailwind CSS 4.x + shadcn/ui
+- スタイル:  Tailwind CSS 3.x + shadcn/ui
 - 状態管理:  Zustand 5.x
 - API通信:   TanStack Query（@tanstack/react-query）5.x
 - フォーム:  React Hook Form 7.x + Zod 3.x（アノテーション編集部分）
-- テスト:    Vitest 3.x
+- テスト:    Vitest 4.x
 
 ### 型定義
 - `src/types/` がフロントエンドの唯一の型定義

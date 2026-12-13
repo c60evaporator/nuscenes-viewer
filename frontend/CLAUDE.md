@@ -13,11 +13,11 @@ nuscenes-viewerのフロントエンド
 ## Tech Stack
 - 描画:      Deck.gl 9.x
 - UI:        React 19 + TypeScript 5.x + Vite 6.x
-- スタイル:  Tailwind CSS 4.x + shadcn/ui
+- スタイル:  Tailwind CSS 3.x + shadcn/ui
 - 状態管理:  Zustand 5.x
 - API通信:   TanStack Query（@tanstack/react-query）5.x
 - フォーム:  React Hook Form 7.x + Zod 3.x（アノテーション編集部分）
-- テスト:    Vitest 3.x
+- テスト:    Vitest 4.x
 
 ## API
 - baseURL: /api/v1
@@ -52,7 +52,8 @@ nuscenes-viewerのフロントエンド
 
 ### 中央ペイン（メインエリア）分割パターン
 - パターンA（全面）: Scene, Sample, Map
-- パターンB（上2/3 + 下1/3）: Instance, Annotation, Sample&Map
+- パターンB（上2/3 + 下1/3）: Instance, Sample&Map
+- パターンC（左列60% + 右列40%、各列を上下2分割）: Annotation
 
 ## 各画面の仕様
 画面デザイン案は`design_document/frontend/design_mockups`も参照
@@ -94,9 +95,9 @@ nuscenes-viewerのフロントエンド
 - Sceneフィルタの下にCategoryフィルタを設置（フィルタなしをデフォルトの選択肢にする）
 - 左側のペイン下部には、選択インスタンスを含むサンプルを選択するためのSliderを設置（サンプルは時間順で並び替える）。このSliderで選択されたサンプルのアノテーションを、中央のメイン画面で表示する
 - 中央のメイン画面は上3分の2と下3分の1で2分割する。上側には、左側のペインでクリック選択したインスタンスの、最初or真ん中or最後のサンプルのアノテーションを表示
-- サンプルのアノテーション表示は左右均等2分割し、左側にはLIDAR_TOP上に重ねて表示、右側には最もよく写っているカメラ画像上に重ねて表示する（nuscenes-devkitの`nusc.render_instance()`メソッドと同様の表示）。
-- 中央のメイン画面下側は左右2分割し、左側半分には、地図の画像（`{map_set.dataroot}/maps`直下の対応するpng（`GET /maps/{location}/basemap` が配信））全体上に、Sample画面のEGO_POSEと同様にSceneのEgo pose全点を表示した上で、上側でアノテーションを表示しているサンプルのEgo poseは強調表示する
-- メイン画面下側の右側半分は、選択インスタンスを含む全サンプルのEgo poseの点を、地図の画像（`{map_set.dataroot}/maps`直下の対応するpng（`GET /maps/{location}/basemap` が配信））上に点の集合として、点が存在する範囲のみを切り出して表示。上側でアノテーションを表示しているサンプルのEgo poseは強調表示する
+- サンプルのアノテーション表示は左右均等2分割し、左側には最もよく写っているカメラ画像上に重ねて表示、右側にはLIDAR_TOP上に重ねて表示する（nuscenes-devkitの`nusc.render_instance()`メソッドと同様の表示）。
+- 中央のメイン画面下側は左右2分割し、左側半分（EGO POSE (instance)）には、選択インスタンスを含む全サンプルのEgo poseの点を、地図の画像（`{map_set.dataroot}/maps`直下の対応するpng（`GET /maps/{location}/basemap` が配信））上に点の集合として、点が存在する範囲のみを切り出して表示。上側でアノテーションを表示しているサンプルのEgo poseは強調表示する
+- メイン画面下側の右側半分（EGO POSE (scene)）には、地図の画像（`{map_set.dataroot}/maps`直下の対応するpng（`GET /maps/{location}/basemap` が配信））全体上に、Sample画面のEGO_POSEと同様にSceneのEgo pose全点を表示した上で、上側でアノテーションを表示しているサンプルのEgo poseは強調表示する
 - 右側のペインに、左側のペインで選択したSampleの情報を表示（category_token, nbr_annotations等のAPIのフィールド情報、およびカテゴリ名）
 - 右側のペイン下部に`Annotations`ボタンを設置し、押すとSceneとInstanceでフィルタをかけた「Annotations」画面に別ウィンドウで遷移するようにする
 
@@ -106,10 +107,10 @@ nuscenes-viewerのフロントエンド
 - 左側のペイン上側にプルダウンメニューのSceneフィルタを設置し、リスト表示対象のInstanceを絞れるようにする。デフォルト値は最初のScene。Sample画面またはInstance画面から`Annotations`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
 - Sceneフィルタの下にSampleフィルタを設置（`Annotations`ボタンで遷移していない場合、フィルタなしをデフォルトの選択肢にする）。Sample画面から`Annotations`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
 - Sampleフィルタの下にInstanceフィルタを設置（`Annotations`ボタンで遷移していない場合、フィルタなしをデフォルトの選択肢にする）。Instance画面から`Annotations`ボタンで遷移した場合、このフィルタは変更できないようにする（操作するためには一度画面上側のタブで別画面に遷移する必要がある）
-- 中央のメイン画面は上3分の2と下3分の1で2分割する。上側は左右2分割し、アノテーションを表示。左側にはLIDAR_TOP上に重ねて表示、右側には最もよく写っているカメラ画像上に重ねて表示する
-- 中央のメイン画面下側は左右均等2分割し、左側半分にはInstance画面と同様、地図の画像（`{map_set.dataroot}/maps`直下の対応するpng（`GET /maps/{location}/basemap` が配信））全体上に、上側でアノテーションを表示しているサンプルのEgo poseを赤い点で表示
-- メイン画面下側の右側半分は、将来的なアノテーションツールのための予約スペース（現時点では何も表示なしでOK）
-- バウンディングボックスは将来的にこの画面で修正できることを想定（現時点では修正機能なしで表示だけでOK）
+- 中央のメイン画面はデフォルトで左列60%・右列40%に分け、各列を上下均等に2分割する（境界はドラッグで変更可能）
+- 左列は、上側に左ペインのSensorフィルタで選んだカメラ画像（BBoxの選択・移動時は最もよく写るカメラに自動切替）、下側に3D VIEW（Three.js）。どちらにもアノテーションを重ねて表示する
+- 右列は、上側にLIDAR_TOP（アノテーションを重ねて表示）、下側にEGO POSE。EGO POSEは地図の画像上にSceneのEgo pose全点を表示し、現在サンプルを強調する
+- バウンディングボックスはこの画面で編集・追加・削除できる。仕様は`design_document/frontend/Annotation.md`
 - 右側のペインに、左側のペインで選択したAnnotationの情報を表示（translation, rotation等のAPIのフィールド情報、およびカテゴリ名）
 
 ### 5. Map
@@ -187,7 +188,7 @@ Sample画面の点群・BBox等の可視性を管理する。
 - バックエンドの GET /api/v1/sensor-data/{token}/pointcloud で
   取得したJSON座標データをCanvasに描画する
 - BBoxはEgo座標系に変換してCanvasに2D投影して描画する
-- Three.jsやDeck.glは使用しない（Canvasで完結させる）
+- Three.jsやDeck.glは使用しない（Canvasで完結させる）。例外はAnnotation画面の3D VIEW（`AnnotationThreeView`）のみ
 
 ### カメラ画像 + BBox描画（Sample/Instance/Annotation/Sample&Map画面）
 - <img>タグの上にCanvas（position:absolute）を重ねてBBoxを描画する
@@ -242,7 +243,8 @@ tests/
 - コンポーネント内から直接fetchを呼ばない
   → api/ のTanStack Queryフックを経由する
 - LiDAR/カメラ描画にThree.jsを使わない
-  → Canvasで完結させる（Map/Sample&MapのみDeck.gl許可）
+  → Canvasで完結させる（Map/Sample&MapのみDeck.gl許可、
+    Annotation画面の3D VIEWのみThree.js許可）
 - フィルタのロック状態をコンポーネントのlocalStateで管理しない
   → navigationStoreで管理する
 
